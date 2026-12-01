@@ -73,7 +73,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                 if (Array.isArray(currentData)) {
                     currentData = [currentData];
                 }
-                var allParameters = [].concat(currentData).concat(hookArguments);                                                                                                                              ;
+                var allParameters = [].concat(currentData).concat(hookArguments);
                 return hook.apply(null, allParameters);
             }, originalData);
 

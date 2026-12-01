@@ -65,8 +65,6 @@ define([
 
             const templateProcessor = await templateEngine.getSelectedEngineAdapter();
 
-            this.invokeLegacyHooks();
-
             this.setupWrapper(templateProcessor);
 
             const search = instantsearch(this.getClientInitialization());
@@ -1376,39 +1374,6 @@ define([
          */
         getFacetWidget(facet, _templates) {
             return this.getFacetConfig(facet);
-        },
-
-        /**
-         * @deprecated - these old hooks are scheduled to be removed in version 3.17
-         */
-        invokeLegacyHooks() {
-            if (typeof algoliaHookBeforeInstantsearchInit === 'function') {
-                algoliaCommon.registerHook(
-                    'beforeInstantsearchInit',
-                    algoliaHookBeforeInstantsearchInit
-                );
-            }
-
-            if (typeof algoliaHookBeforeWidgetInitialization === 'function') {
-                algoliaCommon.registerHook(
-                    'beforeWidgetInitialization',
-                    algoliaHookBeforeWidgetInitialization
-                );
-            }
-
-            if (typeof algoliaHookBeforeInstantsearchStart === 'function') {
-                algoliaCommon.registerHook(
-                    'beforeInstantsearchStart',
-                    algoliaHookBeforeInstantsearchStart
-                );
-            }
-
-            if (typeof algoliaHookAfterInstantsearchStart === 'function') {
-                algoliaCommon.registerHook(
-                    'afterInstantsearchStart',
-                    algoliaHookAfterInstantsearchStart
-                );
-            }
         },
     });
 

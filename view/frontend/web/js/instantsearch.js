@@ -1124,7 +1124,7 @@ define([
          * Initialize search experience either with search or composition client depending on the smart groups config
          */
         getClientInitialization() {
-            if (algoliaConfig.smartGroups.enabled === true && algoliaConfig.smartGroups.compositionId !== '') {
+            if (algoliaCommon.smartGroups.isEnabled()) {
                 return this.getCompositionOptions();
             }
 
@@ -1143,7 +1143,7 @@ define([
                 'beforeInstantsearchInit',
                 {
                     searchClient  : this.getCompositionClient(),
-                    compositionID : algoliaConfig.smartGroups.compositionId,
+                    compositionID : algoliaCommon.smartGroups.getCompositionId(),
                     routing       : algoliaCommon.routing,
                 }
             );

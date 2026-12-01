@@ -89,6 +89,21 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
         }
     };
 
+    const smartGroups = {
+        isEnabled: () =>
+            algoliaConfig.smartGroups?.enabled === true && !!algoliaConfig.smartGroups?.compositionId,
+
+        getCompositionId: () => algoliaConfig.smartGroups.compositionId,
+    };
+
+    const indexKeyResolver = {
+        // Key under which InstantSearch stores the product results in uiState
+        getUiStateIndexKey: () =>
+            smartGroups.isEnabled()
+                ? smartGroups.getCompositionId()
+                : algoliaConfig.indexName + '_products'
+    };
+
     // The url is now rendered as follows : http://website.com?q=searchquery&facet1=value&facet2=value1~value2
     // "?" and "&" are used to be fetched easily inside Magento for the backend rendering
     // Multivalued facets use "~" as separator
@@ -127,9 +142,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
         }),
         stateMapping: {
             stateToRoute: function (uiState) {
-                var productIndexName = algoliaConfig.smartGroups.enabled === true && algoliaConfig.smartGroups.compositionId !== '' ?
-                    algoliaConfig.smartGroups.compositionId :
-                    algoliaConfig.indexName + '_products';
+                var productIndexName = indexKeyResolver.getUiStateIndexKey();
                 var uiStateProductIndex = uiState[productIndexName] || {};
                 var routeParameters = {};
                 if (algoliaConfig.isCategoryPage) {
@@ -167,9 +180,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                 return routeParameters;
             },
             routeToState: function (routeParameters) {
-                var productIndexName = algoliaConfig.smartGroups.enabled === true && algoliaConfig.smartGroups.compositionId !== '' ?
-                    algoliaConfig.smartGroups.compositionId :
-                    algoliaConfig.indexName + '_products';
+                var productIndexName = indexKeyResolver.getUiStateIndexKey();
                 var uiStateProductIndex = {}
 
                 uiStateProductIndex['query'] = routeParameters.q == '__empty__' ? '' : routeParameters.q;
@@ -448,6 +459,8 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
     return {
         ...algolia,
         routing,
+        smartGroups,
+        indexKeyResolver,
         ...utils,
         ...legacyGlobalFunctions
     };

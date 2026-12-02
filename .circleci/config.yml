@@ -160,6 +160,27 @@ jobs:
           command: |
             bin/cli bash -c "cd ./dev/tests/integration && export $(cat .env | xargs) && ../../../vendor/bin/phpunit --debug --exclude-group problematic ../../../vendor/algolia/algoliasearch-magento-2/Test/Integration/"
 
+  frontend-tests:
+    docker:
+      - image: cimg/node:lts
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - frontend-tests-npm-{{ checksum "package-lock.json" }}
+      - run:
+          name: Install frontend test dependencies
+          command: npm ci --no-audit --no-fund
+      - save_cache:
+          key: frontend-tests-npm-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+      - run:
+          name: Run frontend unit tests
+          command: npx vitest run --reporter=default --reporter=junit --outputFile.junit=test-results/vitest/junit.xml
+      - store_test_results:
+          path: test-results/vitest
+
   notify:
     docker:
       - image: cimg/base:current
@@ -183,6 +204,7 @@ workflows:
             parameters:
               php-version: ["8.4"]
               magento-version: ["2.4.8-p5"]
+      - frontend-tests
       - notify:
           context: mage-slack
 #  magento-integration-test-workflow:

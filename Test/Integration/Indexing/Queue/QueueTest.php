@@ -5,7 +5,6 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 use Algolia\AlgoliaSearch\Exceptions\AlgoliaException;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
-use Algolia\AlgoliaSearch\Helper\Data;
 use Algolia\AlgoliaSearch\Model\Indexer\QueueRunner;
 use Algolia\AlgoliaSearch\Model\IndexMover;
 use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
@@ -37,70 +36,56 @@ class QueueTest extends QueueTestCase
     }
 
     /**
-     * 12-job fixture used by the merging and getJobs tests. Rows deliberately
-     * leave the store_id column NULL so the payload's storeId fallback is exercised.
+     * 12-job fixture used by the merging and getJobs tests. Store identity lives in the
+     * store_id column; the payload carries only the entity IDs.
      */
     private function seedMergingFixture(): void
     {
         $rows = [
-            // [job_id, class, payload storeId, entityIds, data_size]
-            [1, CategoryIndexBuilder::class, '1', ['9', '22'], 2],
-            [2, CategoryIndexBuilder::class, '2', ['9', '22'], 2],
-            [3, CategoryIndexBuilder::class, '3', ['9', '22'], 2],
-            [4, ProductIndexBuilder::class, '1', ['448'], 10],
-            [5, ProductIndexBuilder::class, '2', ['448'], 10],
-            [6, ProductIndexBuilder::class, '3', ['448'], 10],
-            [7, CategoryIndexBuilder::class, '1', ['40'], 10],
-            [8, CategoryIndexBuilder::class, '2', ['40'], 10],
-            [9, CategoryIndexBuilder::class, '3', ['40'], 10],
-            [10, ProductIndexBuilder::class, '1', ['405'], 10],
-            [11, ProductIndexBuilder::class, '2', ['405'], 10],
-            [12, ProductIndexBuilder::class, '3', ['405'], 10],
+            // [job_id, class, store_id, entityIds, data_size]
+            [1, CategoryIndexBuilder::class, 1, ['9', '22'], 2],
+            [2, CategoryIndexBuilder::class, 2, ['9', '22'], 2],
+            [3, CategoryIndexBuilder::class, 3, ['9', '22'], 2],
+            [4, ProductIndexBuilder::class, 1, ['448'], 10],
+            [5, ProductIndexBuilder::class, 2, ['448'], 10],
+            [6, ProductIndexBuilder::class, 3, ['448'], 10],
+            [7, CategoryIndexBuilder::class, 1, ['40'], 10],
+            [8, CategoryIndexBuilder::class, 2, ['40'], 10],
+            [9, CategoryIndexBuilder::class, 3, ['40'], 10],
+            [10, ProductIndexBuilder::class, 1, ['405'], 10],
+            [11, ProductIndexBuilder::class, 2, ['405'], 10],
+            [12, ProductIndexBuilder::class, 3, ['405'], 10],
         ];
 
         foreach ($rows as [$jobId, $class, $storeId, $entityIds, $dataSize]) {
             $this->seedJob([
                 'job_id' => $jobId,
-                'store_id' => null,
+                'store_id' => $storeId,
                 'class' => $class,
-                'data' => json_encode(['storeId' => $storeId, 'entityIds' => $entityIds]),
+                'data' => json_encode(['entityIds' => $entityIds]),
                 'data_size' => $dataSize,
             ]);
         }
     }
 
-    /**
-     * Same 12-job shape as seedMergingFixture(), but mixing handlers that take arguments with
-     * static jobs that mergeJobs must leave alone.
-     */
-    private function seedStaticMethodJobsFixture(): void
+    private function seedProductJob(int $storeId, string $entityId): void
     {
-        $rows = [
-            // [job_id, class, method, payload, data_size]
-            [1, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '1', 'entityIds' => ['9', '22']], 2],
-            [2, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['9', '22']], 2],
-            [3, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['9', '22']], 2],
-            [4, IndicesConfigurator::class, 'saveConfigurationToAlgolia', ['storeId' => '1'], 10],
-            [5, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['448']], 10],
-            [6, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['448']], 10],
-            [7, IndicesConfigurator::class, 'saveConfigurationToAlgolia', ['storeId' => '2'], 10],
-            [8, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['40']], 10],
-            [9, IndexMover::class, Queue::MOVE_INDEX_METHOD_NAME, ['storeId' => '3'], 10],
-            [10, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '1', 'entityIds' => ['405']], 10],
-            [11, IndexMover::class, Queue::MOVE_INDEX_METHOD_NAME, ['storeId' => '2'], 10],
-            [12, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['405']], 10],
-        ];
+        $this->seedJob([
+            'store_id' => $storeId,
+            'class' => ProductIndexBuilder::class,
+            'data' => json_encode(['entityIds' => [$entityId]]),
+            'data_size' => 1,
+        ]);
+    }
 
-        foreach ($rows as [$jobId, $class, $method, $payload, $dataSize]) {
-            $this->seedJob([
-                'job_id' => $jobId,
-                'store_id' => null,
-                'class' => $class,
-                'method' => $method,
-                'data' => json_encode($payload),
-                'data_size' => $dataSize,
-            ]);
-        }
+    /**
+     * @return Job[]
+     */
+    private function mergedQueueJobs(): array
+    {
+        $jobs = $this->jobsCollectionFactory->create()->getItems();
+
+        return array_values($this->invokeMethod($this->queue, 'mergeJobs', [$jobs]));
     }
 
     public function testFill()
@@ -377,9 +362,7 @@ class QueueTest extends QueueTestCase
     {
         $this->seedMergingFixture();
 
-        $jobs = $this->jobsCollectionFactory->create()->getItems();
-
-        $mergedJobs = array_values($this->invokeMethod($this->queue, 'mergeJobs', [$jobs]));
+        $mergedJobs = $this->mergedQueueJobs();
         $this->assertEquals(6, count($mergedJobs));
 
         $expectedCategoryJob = [
@@ -388,7 +371,7 @@ class QueueTest extends QueueTestCase
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
             'method' => 'buildIndexList',
-            'data' => '{"storeId":"1","entityIds":["9","22"]}',
+            'data' => '{"entityIds":["9","22"]}',
             'max_retries' => '3',
             'retries' => '0',
             'error_log' => '',
@@ -397,7 +380,6 @@ class QueueTest extends QueueTestCase
             'store_id' => '1',
             'is_full_reindex' => '0',
             'decoded_data' => [
-                'storeId' => '1',
                 'entityIds' => [
                     0 => '9',
                     1 => '22',
@@ -418,7 +400,7 @@ class QueueTest extends QueueTestCase
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
             'method' => 'buildIndexList',
-            'data' => '{"storeId":"1","entityIds":["448"]}',
+            'data' => '{"entityIds":["448"]}',
             'max_retries' => '3',
             'retries' => '0',
             'error_log' => '',
@@ -427,7 +409,6 @@ class QueueTest extends QueueTestCase
             'store_id' => '1',
             'is_full_reindex' => '0',
             'decoded_data' => [
-                'storeId' => '1',
                 'entityIds' => [
                     0 => '448',
                     1 => '405',
@@ -442,70 +423,40 @@ class QueueTest extends QueueTestCase
         $this->assertEquals($expectedProductJob, $productJob->toArray());
     }
 
-    public function testMergingDoesNotCrossStaticJobBoundaries()
+    public function testMergingDoesNotCrossStaticJobBoundaries(): void
     {
-        $this->seedStaticMethodJobsFixture();
-
-        /** @var Job[] $jobs */
-        $jobs = $this->jobsCollectionFactory->create()->getItems();
-
-        $jobs = array_values($this->invokeMethod($this->queue, 'mergeJobs', [$jobs]));
-        $this->assertEquals(12, count($jobs));
-
-        $this->assertEquals('buildIndexList', $jobs[0]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[1]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[2]->getMethod());
-        $this->assertEquals('saveConfigurationToAlgolia', $jobs[3]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[4]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[5]->getMethod());
-        $this->assertEquals('saveConfigurationToAlgolia', $jobs[6]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[7]->getMethod());
-        $this->assertEquals('moveIndexWithSetSettings', $jobs[8]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[9]->getMethod());
-        $this->assertEquals('moveIndexWithSetSettings', $jobs[10]->getMethod());
-        $this->assertEquals('buildIndexList', $jobs[11]->getMethod());
-    }
-
-    public function testComplexMergingScenarioDoesNotCrossBoundaries(): void
-    {
-        $product = ProductIndexBuilder::class; // use import
-
         // Segment A: store 2 inserted first, then two store 1 jobs.
         // sortJobs() must order store 1 first, and those two must merge.
-        $this->seedJob(['store_id' => 2, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['448']]), 'data_size' => 1]);
-        $this->seedJob(['store_id' => 1, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['448']]), 'data_size' => 1]);
-        $this->seedJob(['store_id' => 1, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['405']]), 'data_size' => 1]);
+        $this->seedProductJob(2, '448');
+        $this->seedProductJob(1, '448');
+        $this->seedProductJob(1, '405');
 
         // Barrier 1: live method, enqueued by Product\BatchQueueProcessor::moveTempIndex()
-        $this->seedJob(['store_id' => 1, 'class' => IndexMover::class,
-                        'method' => 'moveIndexWithSetSettings',
-                        'data' => json_encode(['tmpIndexName' => 'tmp', 'indexName' => 'live']),
-                        'data_size' => 1]);
+        $this->seedJob([
+            'store_id' => 1,
+            'class' => IndexMover::class,
+            'method' => Queue::MOVE_INDEX_METHOD_NAME,
+            'data' => json_encode(['tmpIndexName' => 'tmp', 'indexName' => 'live']),
+            'data_size' => 1,
+        ]);
 
         // Segment B: same handler + store as segment A. Must NOT merge back across the barrier.
-        $this->seedJob(['store_id' => 1, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['406']]), 'data_size' => 1]);
+        $this->seedProductJob(1, '406');
 
         // Barrier 2: live method, enqueued by Product\BatchQueueProcessor::syncAlgoliaSettings()
-        $this->seedJob(['store_id' => 1, 'class' => IndicesConfigurator::class,
-                        'method' => 'saveConfigurationToAlgolia',
-                        'data' => json_encode(['useTmpIndex' => true, 'filteredEntities' => ['products']]),
-                        'data_size' => 1]);
+        $this->seedJob([
+            'store_id' => 1,
+            'class' => IndicesConfigurator::class,
+            'method' => 'saveConfigurationToAlgolia',
+            'data' => json_encode(['useTmpIndex' => true, 'filteredEntities' => ['products']]),
+            'data_size' => 1,
+        ]);
 
         // Segment C: two adjacent jobs that merge normally.
-        $this->seedJob(['store_id' => 1, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['407']]), 'data_size' => 1]);
-        $this->seedJob(['store_id' => 1, 'class' => $product,
-                        'data' => json_encode(['entityIds' => ['408']]), 'data_size' => 1]);
+        $this->seedProductJob(1, '407');
+        $this->seedProductJob(1, '408');
 
-        $jobs = array_values($this->invokeMethod(
-            $this->queue,
-            'mergeJobs',
-            [$this->jobsCollectionFactory->create()->getItems()]
-        ));
+        $jobs = $this->mergedQueueJobs();
 
         // 8 rows collapse to 6: segment A merges 2+3, segment C merges 7+8.
         $this->assertCount(6, $jobs);
@@ -553,11 +504,10 @@ class QueueTest extends QueueTestCase
             'pid' => $pid,
             'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
             'method' => 'buildIndexList',
-            'data' => '{"storeId":"1","entityIds":["9","22"]}',
+            'data' => '{"entityIds":["9","22"]}',
             'merged_ids' => ['1', '7'],
             'store_id' => '1',
             'decoded_data' => [
-                'storeId' => '1',
                 'entityIds' => [
                     0 => '9',
                     1 => '22',
@@ -571,11 +521,10 @@ class QueueTest extends QueueTestCase
             'pid' => $pid,
             'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
             'method' => 'buildIndexList',
-            'data' => '{"storeId":"3","entityIds":["448"]}',
+            'data' => '{"entityIds":["448"]}',
             'merged_ids' => ['6', '12'],
             'store_id' => '3',
             'decoded_data' => [
-                'storeId' => '3',
                 'entityIds' => [
                     0 => '448',
                     1 => '405',

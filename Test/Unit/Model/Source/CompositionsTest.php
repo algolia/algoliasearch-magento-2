@@ -11,7 +11,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 class CompositionsTest extends TestCase
 {
-    protected const EMPTY_OPTION = ['value' => '', 'label' => '---'];
+    protected const EMPTY_OPTION = ['value' => '', 'label' => '-- Please Select --'];
 
     protected function createObjectToTest(
         ?CompositionsFetcher $compositionsFetcher = null,

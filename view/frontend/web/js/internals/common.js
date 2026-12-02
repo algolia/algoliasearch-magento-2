@@ -69,8 +69,6 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                 originalData = arguments[1],
                 hookArguments = Array.prototype.slice.call(arguments, 2);
 
-            // console.log("Invoking hook", hookName);
-
             var data = this.getRegisteredHooks(hookName).reduce(function (currentData, hook) {
                 if (Array.isArray(currentData)) {
                     currentData = [currentData];

@@ -90,6 +90,47 @@ class ProcessQueueCommandTest extends QueueTestCase
     }
 
     /**
+     * The worker's exit code is the run verdict: a store that drains its jobs from the queue exits 0,
+     * whereas a store whose job failed exits non-zero so the orchestrator can report it.
+     */
+    public function testWorkerExitCodeReflectsFailedJobs()
+    {
+        $defaultStore = $this->storeRepository->get('default');
+        $defaultStoreId = (int) $defaultStore->getId();
+
+        $this->seedJob([
+            'store_id' => $defaultStoreId,
+            'class' => IndicesConfigurator::class,
+            'method' => 'saveConfigurationToAlgolia',
+            'data' => json_encode([]),
+            'data_size' => 1,
+        ]);
+
+        [$exitCode] = $this->runCommand([$defaultStoreId]);
+        $this->assertSame(Cli::RETURN_SUCCESS, $exitCode);
+        $this->assertCount(0, $this->fetchQueueRows());
+
+        // A non-whitelisted handler is rejected before execution, which fails the job intentionally
+        $this->seedJob([
+            'store_id' => $defaultStoreId,
+            'class' => 'Algolia\AlgoliaSearch\Dummy\Class',
+            'method' => 'buildIndexList',
+            'data' => json_encode(['entityIds' => ['9']]),
+        ]);
+
+        [$exitCode] = $this->runCommand([$defaultStoreId]);
+        $this->assertSame(Cli::RETURN_FAILURE, $exitCode);
+
+        $failedRow = $this->connection->fetchRow(
+            'SELECT retries, error_log FROM algoliasearch_queue WHERE store_id = ?',
+            [$defaultStoreId]
+        );
+        $this->assertNotNull($failedRow, 'A failed job must be preserved for retries.');
+        $this->assertSame(1, (int) $failedRow['retries']);
+        $this->assertNotEmpty($failedRow['error_log']);
+    }
+
+    /**
      * @return array{0: int, 1: BufferedOutput}
      */
     private function runCommand(array $storeIds): array

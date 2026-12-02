@@ -15,8 +15,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Tests backpressure and failure semantics - one store's failing job must never suppress another
- * store's moveIndex job (CR-11644 regression), and retries stay scoped to the failing store.
+ * Tests failure semantics - i.e. one store's failing job must never suppress another
+ * store's moveIndex job, and retries stay scoped to the failing store.
  *
  * @magentoDataFixture Algolia_AlgoliaSearch::Test/Integration/_files/second_website_with_two_stores_and_products.php
  *

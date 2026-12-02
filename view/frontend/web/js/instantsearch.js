@@ -67,7 +67,7 @@ define([
 
             this.setupWrapper(templateProcessor);
 
-            const search = instantsearch(this.getClientInitialization());
+            const search = instantsearch(this.getClientOptions());
 
             search.client.addAlgoliaAgent(this.getAlgoliaAgent());
 
@@ -1123,7 +1123,7 @@ define([
         /**
          * Initialize search experience either with search or composition client depending on the smart groups config
          */
-        getClientInitialization() {
+        getClientOptions() {
             if (algoliaCommon.smartGroups.isEnabled()) {
                 return this.getCompositionOptions();
             }

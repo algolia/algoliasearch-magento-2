@@ -101,11 +101,6 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
     // Multivalued facets use "~" as separator
     // Targeted index is defined by sortBy parameter
     const routing = {
-        // Key under which InstantSearch stores the product results in uiState
-        getUiStateIndexKey: () =>
-            smartGroups.isEnabled()
-                ? smartGroups.getCompositionId()
-                : algoliaConfig.indexName + '_products',
         router: instantsearch.routers.history({
             parseURL: function (qsObject) {
                 var location = qsObject.location,
@@ -138,8 +133,13 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             },
         }),
         stateMapping: {
+            // Key under which InstantSearch stores the product results in uiState
+            getUiStateIndexKey: () =>
+                smartGroups.isEnabled()
+                    ? smartGroups.getCompositionId()
+                    : algoliaConfig.indexName + '_products',
             stateToRoute: function (uiState) {
-                var productIndexName = routing.getUiStateIndexKey();
+                var productIndexName = this.getUiStateIndexKey();
                 var uiStateProductIndex = uiState[productIndexName] || {};
                 var routeParameters = {};
                 if (algoliaConfig.isCategoryPage) {
@@ -177,7 +177,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                 return routeParameters;
             },
             routeToState: function (routeParameters) {
-                var productIndexName = routing.getUiStateIndexKey();
+                var productIndexName = this.getUiStateIndexKey();
                 var uiStateProductIndex = {}
 
                 uiStateProductIndex['query'] = routeParameters.q == '__empty__' ? '' : routeParameters.q;

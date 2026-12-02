@@ -466,6 +466,80 @@ class QueueTest extends QueueTestCase
         $this->assertEquals('buildIndexList', $jobs[11]->getMethod());
     }
 
+    public function testComplexMergingScenarioDoesNotCrossBoundaries(): void
+    {
+        $product = ProductIndexBuilder::class; // use import
+
+        // Segment A: store 2 inserted first, then two store 1 jobs.
+        // sortJobs() must order store 1 first, and those two must merge.
+        $this->seedJob(['store_id' => 2, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['448']]), 'data_size' => 1]);
+        $this->seedJob(['store_id' => 1, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['448']]), 'data_size' => 1]);
+        $this->seedJob(['store_id' => 1, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['405']]), 'data_size' => 1]);
+
+        // Barrier 1: live method, enqueued by Product\BatchQueueProcessor::moveTempIndex()
+        $this->seedJob(['store_id' => 1, 'class' => IndexMover::class,
+                        'method' => 'moveIndexWithSetSettings',
+                        'data' => json_encode(['tmpIndexName' => 'tmp', 'indexName' => 'live']),
+                        'data_size' => 1]);
+
+        // Segment B: same handler + store as segment A. Must NOT merge back across the barrier.
+        $this->seedJob(['store_id' => 1, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['406']]), 'data_size' => 1]);
+
+        // Barrier 2: live method, enqueued by Product\BatchQueueProcessor::syncAlgoliaSettings()
+        $this->seedJob(['store_id' => 1, 'class' => IndicesConfigurator::class,
+                        'method' => 'saveConfigurationToAlgolia',
+                        'data' => json_encode(['useTmpIndex' => true, 'filteredEntities' => ['products']]),
+                        'data_size' => 1]);
+
+        // Segment C: two adjacent jobs that merge normally.
+        $this->seedJob(['store_id' => 1, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['407']]), 'data_size' => 1]);
+        $this->seedJob(['store_id' => 1, 'class' => $product,
+                        'data' => json_encode(['entityIds' => ['408']]), 'data_size' => 1]);
+
+        $jobs = array_values($this->invokeMethod(
+            $this->queue,
+            'mergeJobs',
+            [$this->jobsCollectionFactory->create()->getItems()]
+        ));
+
+        // 8 rows collapse to 6: segment A merges 2+3, segment C merges 7+8.
+        $this->assertCount(6, $jobs);
+
+        $this->assertSame(
+            [
+                'buildIndexList',
+                'buildIndexList',
+                'moveIndexWithSetSettings',
+                'buildIndexList',
+                'saveConfigurationToAlgolia',
+                'buildIndexList',
+            ],
+            array_map(static fn (Job $job) => $job->getMethod(), $jobs)
+        );
+
+        // Segment A: sorted by store_id, then merged within store 1.
+        $this->assertSame(['448', '405'], array_values($jobs[0]->getDecodedData()['entityIds']));
+        $this->assertEquals([2, 3], array_map('intval', $jobs[0]->getMergedIds()));
+        $this->assertSame(['448'], array_values($jobs[1]->getDecodedData()['entityIds']));
+
+        // Anchor jobs merge with nothing and are not absorbed into either neighbour.
+        $this->assertEquals([4], array_map('intval', $jobs[2]->getMergedIds()));
+        $this->assertEquals([6], array_map('intval', $jobs[4]->getMergedIds()));
+
+        // The post-barrier job with the same class/method/store kept its own ids.
+        $this->assertSame(['406'], array_values($jobs[3]->getDecodedData()['entityIds']));
+        $this->assertEquals([5], array_map('intval', $jobs[3]->getMergedIds()));
+
+        // Segment C merged normally.
+        $this->assertSame(['407', '408'], array_values($jobs[5]->getDecodedData()['entityIds']));
+        $this->assertEquals([7, 8], array_map('intval', $jobs[5]->getMergedIds()));
+    }
+
     public function testGetJobs()
     {
         $this->seedMergingFixture();

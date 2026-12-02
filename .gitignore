@@ -1,4 +1,5 @@
 composer.lock
+package-lock.json
 vendor/
 .php_cs.cache
 
@@ -11,3 +12,6 @@ node_modules/
 dev/bin/auth.json
 .claude/settings.local.json
 .php-cs-fixer.cache
+
+# Frontend tests
+coverage/

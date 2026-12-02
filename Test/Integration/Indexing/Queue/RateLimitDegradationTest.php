@@ -15,10 +15,8 @@ use Algolia\AlgoliaSearch\Service\Index\IndexOptionsBuilder;
 use Algolia\AlgoliaSearch\Service\SendStrategyResolver;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\ThrottlingAlgoliaConnector;
 use Magento\Framework\Message\ManagerInterface;
-use Magento\Store\Api\Data\StoreInterface;
 use Magento\TestFramework\ObjectManager as TestFrameworkObjectManager;
 use Symfony\Component\Console\Output\ConsoleOutput;
-use Throwable;
 
 /**
  * Tests backpressure - i.e. workers degrade visibly rather than silently when Algolia throttles a store.
@@ -51,10 +49,7 @@ class RateLimitDegradationTest extends QueueTestCase
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '0');
 
         $this->throttledStoreId = (int) $this->storeRepository->get('default')->getId();
-
-        $secondStore = $this->storeRepository->get('fixture_second_store');
-        $this->healthyStoreId = (int) $secondStore->getId();
-        $this->configureStore($secondStore);
+        $this->healthyStoreId = $this->configureSecondStore();
     }
 
     protected function tearDown(): void
@@ -218,53 +213,6 @@ class RateLimitDegradationTest extends QueueTestCase
     }
 
     /**
-     * Reset both index generations for a store and put one marker record in the temporary index,
-     * so a successful promotion is observable in the production index.
-     *
-     * @return array{0: IndexOptionsInterface, 1: IndexOptionsInterface, 2: string} tmp, production, marker ID
-     */
-    private function seedTmpMarker(int $storeId): array
-    {
-        $tmpIndexOptions = $this->getIndexOptions('products', $storeId, true);
-        $productionIndexOptions = $this->getIndexOptions('products', $storeId, false);
-
-        $markerId = 'mage-1735-ratelimit-' . $storeId . '-' . uniqid();
-        $this->algoliaConnector->deleteIndex($productionIndexOptions);
-        $this->algoliaConnector->deleteIndex($tmpIndexOptions);
-        $this->algoliaConnector->saveObjects($tmpIndexOptions, [['objectID' => $markerId, 'marker' => true]]);
-        $this->algoliaConnector->waitLastTask($storeId);
-
-        return [$tmpIndexOptions, $productionIndexOptions, $markerId];
-    }
-
-    private function waitForObject(
-        IndexOptionsInterface $indexOptions,
-        string $objectId,
-        string $failureMessage,
-        int $timeoutSeconds = 30
-    ): void {
-        $deadline = time() + $timeoutSeconds;
-        $lastError = null;
-
-        do {
-            try {
-                $response = $this->algoliaConnector->getObjects($indexOptions, [$objectId]);
-                foreach ($response['results'] ?? [] as $result) {
-                    if (isset($result['objectID']) && $result['objectID'] === $objectId) {
-                        return;
-                    }
-                }
-            } catch (Throwable $e) {
-                $lastError = $e;
-            }
-
-            sleep(1);
-        } while (time() < $deadline);
-
-        $this->fail($failureMessage . ($lastError !== null ? ': ' . $lastError->getMessage() : ''));
-    }
-
-    /**
      * @return array{class: string, method: string, retries: string, success: string, error_log: string}|null
      */
     private function fetchLatestArchiveRow(): ?array
@@ -314,19 +262,5 @@ class RateLimitDegradationTest extends QueueTestCase
     {
         /** @var TestFrameworkObjectManager */
         return $this->objectManager;
-    }
-
-    private function configureStore(StoreInterface $store): void
-    {
-        $settings = [
-            ConfigHelper::APPLICATION_ID => getenv('ALGOLIA_APPLICATION_ID'),
-            ConfigHelper::SEARCH_ONLY_API_KEY => getenv('ALGOLIA_SEARCH_KEY'),
-            ConfigHelper::API_KEY => getenv('ALGOLIA_API_KEY'),
-            ConfigHelper::INDEX_PREFIX => $this->indexPrefix,
-        ];
-
-        foreach ($settings as $path => $value) {
-            $this->setConfig($path, $value, scopeCode: $store->getCode());
-        }
     }
 }

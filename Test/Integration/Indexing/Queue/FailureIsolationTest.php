@@ -2,17 +2,13 @@
 
 namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
-use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
-use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
 use Algolia\AlgoliaSearch\Model\IndexMover;
 use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
 use Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Service\Product\IndexBuilder as ProductIndexBuilder;
 use Magento\Framework\Exception\NoSuchEntityException;
-use Magento\Store\Api\Data\StoreInterface;
 use RuntimeException;
-use Throwable;
 
 /**
  * Tests failure semantics - i.e. one store's failing job must never suppress another
@@ -38,10 +34,7 @@ class FailureIsolationTest extends QueueTestCase
 
         $this->queue = $this->objectManager->create(Queue::class);
 
-        $secondStore = $this->storeRepository->get('fixture_second_store');
-        $this->secondStoreId = (int) $secondStore->getId();
-
-        $this->configureStore($secondStore);
+        $this->secondStoreId = $this->configureSecondStore();
     }
 
     /**
@@ -52,15 +45,7 @@ class FailureIsolationTest extends QueueTestCase
     {
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '1');
 
-        $tmpIndexOptions = $this->getIndexOptions('products', $this->secondStoreId, true);
-        $productionIndexOptions = $this->getIndexOptions('products', $this->secondStoreId, false);
-
-        // Add a marker object in the temp index - should arrive in prod
-        $markerId = 'mage-1735-marker-' . uniqid();
-        $this->algoliaConnector->deleteIndex($productionIndexOptions);
-        $this->algoliaConnector->deleteIndex($tmpIndexOptions);
-        $this->algoliaConnector->saveObjects($tmpIndexOptions, [['objectID' => $markerId, 'marker' => true]]);
-        $this->algoliaConnector->waitLastTask($this->secondStoreId);
+        [$tmpIndexOptions, $productionIndexOptions, $markerId] = $this->seedTmpMarker($this->secondStoreId);
 
         // Seed failed job first so it keeps the lower job_id and is fetched before B's moveIndex job
         $failedStoreId = $this->seedFailingJob();
@@ -85,7 +70,11 @@ class FailureIsolationTest extends QueueTestCase
         $this->assertNull($failedRow['pid']);
 
         $this->assertSame(0, $this->countMoveIndexJobs(), 'Store B moveIndex job must have been processed.');
-        $this->waitForObject($productionIndexOptions, $markerId);
+        $this->waitForObject(
+            $productionIndexOptions,
+            $markerId,
+            'Marker object was not promoted to the production index.'
+        );
 
         // Inspect the non-existent store log
         $logRow = $this->connection->fetchRow(
@@ -134,20 +123,6 @@ class FailureIsolationTest extends QueueTestCase
         $this->assertSame(2, (int) $failedRow['retries'], 'A failed job must stay in the queue and be retried.');
     }
 
-    private function configureStore(StoreInterface $store): void
-    {
-        $settings = [
-            ConfigHelper::APPLICATION_ID => getenv('ALGOLIA_APPLICATION_ID'),
-            ConfigHelper::SEARCH_ONLY_API_KEY => getenv('ALGOLIA_SEARCH_KEY'),
-            ConfigHelper::API_KEY => getenv('ALGOLIA_API_KEY'),
-            ConfigHelper::INDEX_PREFIX => $this->indexPrefix,
-        ];
-
-        foreach ($settings as $path => $value) {
-            $this->setConfig($path, $value, scopeCode: $store->getCode());
-        }
-    }
-
     private function nonexistentStoreId(): int
     {
         foreach (range(900, 999) as $candidate) {
@@ -186,34 +161,5 @@ class FailureIsolationTest extends QueueTestCase
             'class' => IndexMover::class,
             'method' => Queue::MOVE_INDEX_METHOD_NAME,
         ]);
-    }
-
-    private function waitForObject(
-        IndexOptionsInterface $indexOptions,
-        string $objectId,
-        int $timeoutSeconds = 30
-    ): void {
-        $deadline = time() + $timeoutSeconds;
-        $lastError = null;
-
-        do {
-            try {
-                $response = $this->algoliaConnector->getObjects($indexOptions, [$objectId]);
-                foreach ($response['results'] ?? [] as $result) {
-                    if (isset($result['objectID']) && $result['objectID'] === $objectId) {
-                        return;
-                    }
-                }
-            } catch (Throwable $e) {
-                $lastError = $e;
-            }
-
-            sleep(1);
-        } while (time() < $deadline);
-
-        $this->fail(
-            'Marker object was not promoted to the production index within ' . $timeoutSeconds . 's'
-            . ($lastError !== null ? ': ' . $lastError->getMessage() : '')
-        );
     }
 }

@@ -42,15 +42,6 @@ class FailureIsolationTest extends QueueTestCase
         $this->secondStoreId = (int) $secondStore->getId();
 
         $this->configureStore($secondStore);
-
-        $this->clearQueueTable();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->clearQueueTable();
-
-        parent::tearDown();
     }
 
     /**
@@ -172,6 +163,7 @@ class FailureIsolationTest extends QueueTestCase
 
     /**
      * Seed a job for a non existent store and return the associated ID
+     *
      * @return int a nonexistent store ID
      */
     private function seedFailingJob(): int
@@ -184,6 +176,7 @@ class FailureIsolationTest extends QueueTestCase
             'data' => json_encode(['entityIds' => ['9']]),
             'is_full_reindex' => 1,
         ]);
+
         return $failedStoreId;
     }
 

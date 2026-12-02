@@ -21,6 +21,18 @@ abstract class QueueTestCase extends TestCase
         $resource = $this->objectManager->get(ResourceConnection::class);
         $this->connection = $resource->getConnection();
         $this->storeRepository = $this->objectManager->get(StoreRepositoryInterface::class);
+
+        // run as a safety measure in case prior tests error out without tearDown
+        $this->clearQueueTable();
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->connection)) {
+            $this->clearQueueTable();
+        }
+
+        parent::tearDown();
     }
 
     protected function clearQueueTable(): void

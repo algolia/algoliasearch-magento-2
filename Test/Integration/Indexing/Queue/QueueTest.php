@@ -5,12 +5,16 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 use Algolia\AlgoliaSearch\Exceptions\AlgoliaException;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
+use Algolia\AlgoliaSearch\Helper\Data;
 use Algolia\AlgoliaSearch\Model\Indexer\QueueRunner;
+use Algolia\AlgoliaSearch\Model\IndexMover;
 use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
 use Algolia\AlgoliaSearch\Model\Job;
 use Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Model\ResourceModel\Job\CollectionFactory as JobsCollectionFactory;
+use Algolia\AlgoliaSearch\Service\Category\IndexBuilder as CategoryIndexBuilder;
 use Algolia\AlgoliaSearch\Service\Product\BatchQueueProcessor as ProductBatchQueueProcessor;
+use Algolia\AlgoliaSearch\Service\Product\IndexBuilder as ProductIndexBuilder;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
 
 /**
@@ -32,6 +36,73 @@ class QueueTest extends QueueTestCase
         $this->queue = $this->objectManager->create(Queue::class);
     }
 
+    /**
+     * 12-job fixture used by the merging and getJobs tests. Rows deliberately
+     * leave the store_id column NULL so the payload's storeId fallback is exercised.
+     */
+    private function seedMergingFixture(): void
+    {
+        $rows = [
+            // [job_id, class, payload storeId, entityIds, data_size]
+            [1, CategoryIndexBuilder::class, '1', ['9', '22'], 2],
+            [2, CategoryIndexBuilder::class, '2', ['9', '22'], 2],
+            [3, CategoryIndexBuilder::class, '3', ['9', '22'], 2],
+            [4, ProductIndexBuilder::class, '1', ['448'], 10],
+            [5, ProductIndexBuilder::class, '2', ['448'], 10],
+            [6, ProductIndexBuilder::class, '3', ['448'], 10],
+            [7, CategoryIndexBuilder::class, '1', ['40'], 10],
+            [8, CategoryIndexBuilder::class, '2', ['40'], 10],
+            [9, CategoryIndexBuilder::class, '3', ['40'], 10],
+            [10, ProductIndexBuilder::class, '1', ['405'], 10],
+            [11, ProductIndexBuilder::class, '2', ['405'], 10],
+            [12, ProductIndexBuilder::class, '3', ['405'], 10],
+        ];
+
+        foreach ($rows as [$jobId, $class, $storeId, $entityIds, $dataSize]) {
+            $this->seedJob([
+                'job_id' => $jobId,
+                'store_id' => null,
+                'class' => $class,
+                'data' => json_encode(['storeId' => $storeId, 'entityIds' => $entityIds]),
+                'data_size' => $dataSize,
+            ]);
+        }
+    }
+
+    /**
+     * Same 12-job shape as seedMergingFixture(), but mixing handlers that take arguments with
+     * static jobs that mergeJobs must leave alone.
+     */
+    private function seedStaticMethodJobsFixture(): void
+    {
+        $rows = [
+            // [job_id, class, method, payload, data_size]
+            [1, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '1', 'entityIds' => ['9', '22']], 2],
+            [2, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['9', '22']], 2],
+            [3, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['9', '22']], 2],
+            [4, IndicesConfigurator::class, 'saveConfigurationToAlgolia', ['storeId' => '1'], 10],
+            [5, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['448']], 10],
+            [6, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['448']], 10],
+            [7, IndicesConfigurator::class, 'saveConfigurationToAlgolia', ['storeId' => '2'], 10],
+            [8, CategoryIndexBuilder::class, 'buildIndexList', ['storeId' => '2', 'entityIds' => ['40']], 10],
+            [9, IndexMover::class, Queue::MOVE_INDEX_METHOD_NAME, ['storeId' => '3'], 10],
+            [10, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '1', 'entityIds' => ['405']], 10],
+            [11, IndexMover::class, Queue::MOVE_INDEX_METHOD_NAME, ['storeId' => '2'], 10],
+            [12, ProductIndexBuilder::class, 'buildIndexList', ['storeId' => '3', 'entityIds' => ['405']], 10],
+        ];
+
+        foreach ($rows as [$jobId, $class, $method, $payload, $dataSize]) {
+            $this->seedJob([
+                'job_id' => $jobId,
+                'store_id' => null,
+                'class' => $class,
+                'method' => $method,
+                'data' => json_encode($payload),
+                'data_size' => $dataSize,
+            ]);
+        }
+    }
+
     public function testFill()
     {
         $this->resetConfigs([
@@ -40,7 +111,6 @@ class QueueTest extends QueueTestCase
         ]);
 
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-        $this->clearQueueTable();
 
         $storeId = 1;
 
@@ -82,7 +152,6 @@ class QueueTest extends QueueTestCase
     public function testExecute()
     {
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-        $this->clearQueueTable();
 
         $productBatchQueueProcessor = $this->objectManager->get(ProductBatchQueueProcessor::class);
         $productBatchQueueProcessor->processBatch(1);
@@ -145,24 +214,12 @@ class QueueTest extends QueueTestCase
     public function testExecuteWithWrongJobClass()
     {
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-        $this->clearQueueTable();
 
-        $data = [
-            [
-                'job_id' => 1,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => '\Algolia\AlgoliaSearch\Dummy\Class',
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ],
-        ];
-
-        $this->connection->insertMultiple('algoliasearch_queue', $data);
+        $this->seedJob([
+            'store_id' => null,
+            'class' => '\Algolia\AlgoliaSearch\Dummy\Class',
+            'data' => '{"storeId":"1","entityIds":["9","22"]}',
+        ]);
 
         try {
             $this->queue->runCron();
@@ -175,24 +232,12 @@ class QueueTest extends QueueTestCase
     public function testExecuteWithWrongJobMethod()
     {
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-        $this->clearQueueTable();
 
-        $data = [
-            [
-                'job_id' => 1,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'dummyMethod',
-                'data' => '{"storeId":"1","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ],
-        ];
-
-        $this->connection->insertMultiple('algoliasearch_queue', $data);
+        $this->seedJob([
+            'store_id' => null,
+            'method' => 'dummyMethod',
+            'data' => '{"storeId":"1","entityIds":["9","22"]}',
+        ]);
 
         try {
             $this->queue->runCron();
@@ -207,7 +252,6 @@ class QueueTest extends QueueTestCase
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
         // Setting "Use a temporary index for full products reindex" configuration to "No"
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '0');
-        $this->clearQueueTable();
 
         $productBatchQueueProcessor = $this->objectManager->get(ProductBatchQueueProcessor::class);
         $productBatchQueueProcessor->processBatch(1);
@@ -280,8 +324,14 @@ class QueueTest extends QueueTestCase
 
         $indexOptions = $this->getIndexOptions('products');
         $settings = $this->algoliaConnector->getSettings($indexOptions);
-        $this->assertFalse(empty($settings['attributesForFaceting']), 'AttributesForFacetting should be set, but they are not.');
-        $this->assertFalse(empty($settings['searchableAttributes']), 'SearchableAttributes should be set, but they are not.');
+        $this->assertNotEmpty(
+            $settings['attributesForFaceting'],
+            'AttributesForFacetting should be set, but they are not.'
+        );
+        $this->assertNotEmpty(
+            $settings['searchableAttributes'],
+            'SearchableAttributes should be set, but they are not.'
+        );
     }
 
     public function testMergeSettings()
@@ -325,148 +375,9 @@ class QueueTest extends QueueTestCase
 
     public function testMerging()
     {
-        $this->connection->query('DELETE FROM algoliasearch_queue');
-
-        $data = [
-            [
-                'job_id' => 1,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 2,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 3,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 4,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 5,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 6,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 7,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 8,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 9,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 10,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 11,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 12,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ],
-        ];
-
-        $this->connection->insertMultiple('algoliasearch_queue', $data);
+        $this->seedMergingFixture();
 
         $jobs = $this->jobsCollectionFactory->create()->getItems();
-        // $jobs = $this->connection->query('SELECT * FROM algoliasearch_queue')->fetchAll();
 
         $mergedJobs = array_values($this->invokeMethod($this->queue, 'mergeJobs', [$jobs]));
         $this->assertEquals(6, count($mergedJobs));
@@ -531,135 +442,9 @@ class QueueTest extends QueueTestCase
         $this->assertEquals($expectedProductJob, $productJob->toArray());
     }
 
-    public function testMergingWithStaticMethods()
+    public function testMergingDoesNotCrossStaticJobBoundaries()
     {
-        $this->clearQueueTable();
-
-        $data = [
-            [
-                'job_id' => 1,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 2,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 3,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 4,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Helper\Data::class,
-                'method' => 'deleteObjects',
-                'data' => '{"storeId":"1","product_ids":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 5,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 6,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 7,
-                'pid' => null,
-                'class' => IndicesConfigurator::class,
-                'method' => 'saveConfigurationToAlgolia',
-                'data' => '{"storeId":"1"}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 8,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 9,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Model\IndexMover::class,
-                'method' => 'moveIndexWithSetSettings',
-                'data' => '{"storeId":"3"}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 10,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 11,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Model\IndexMover::class,
-                'method' => 'moveIndexWithSetSettings',
-                'data' => '{"storeId":"2"}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 12,
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ],
-        ];
-
-        $this->connection->insertMultiple('algoliasearch_queue', $data);
+        $this->seedStaticMethodJobsFixture();
 
         /** @var Job[] $jobs */
         $jobs = $this->jobsCollectionFactory->create()->getItems();
@@ -670,7 +455,7 @@ class QueueTest extends QueueTestCase
         $this->assertEquals('buildIndexList', $jobs[0]->getMethod());
         $this->assertEquals('buildIndexList', $jobs[1]->getMethod());
         $this->assertEquals('buildIndexList', $jobs[2]->getMethod());
-        $this->assertEquals('deleteObjects', $jobs[3]->getMethod());
+        $this->assertEquals('saveConfigurationToAlgolia', $jobs[3]->getMethod());
         $this->assertEquals('buildIndexList', $jobs[4]->getMethod());
         $this->assertEquals('buildIndexList', $jobs[5]->getMethod());
         $this->assertEquals('saveConfigurationToAlgolia', $jobs[6]->getMethod());
@@ -683,145 +468,7 @@ class QueueTest extends QueueTestCase
 
     public function testGetJobs()
     {
-        $this->clearQueueTable();
-
-        $data = [
-            [
-                'job_id' => 1,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 2,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 3,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["9","22"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 2,
-            ], [
-                'job_id' => 4,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 5,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 6,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["448"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 7,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 8,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 9,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["40"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 10,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"1","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 11,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"2","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ], [
-                'job_id' => 12,
-                'created' => '2017-09-01 12:00:00',
-                'pid' => null,
-                'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
-                'method' => 'buildIndexList',
-                'data' => '{"storeId":"3","entityIds":["405"]}',
-                'max_retries' => 3,
-                'retries' => 0,
-                'error_log' => '',
-                'data_size' => 10,
-            ],
-        ];
-
-        $this->connection->insertMultiple('algoliasearch_queue', $data);
+        $this->seedMergingFixture();
 
         $pid = getmypid();
         $jobs = $this->invokeMethod($this->queue, 'getJobs', ['maxJobs' => 10]);
@@ -904,7 +551,6 @@ class QueueTest extends QueueTestCase
         $productIds = range(1, 5000);
         $jsonProductIds = json_encode($productIds);
 
-        $this->clearQueueTable();
         $this->connection->query('INSERT INTO `algoliasearch_queue` (`job_id`, `pid`, `class`, `method`, `data`, `max_retries`, `retries`, `error_log`, `data_size`) VALUES
             (1, NULL, \'class\', \'buildIndexList\', \'{"storeId":"1","entityIds":' . $jsonProductIds . '}\', 3, 0, \'\', 5000),
             (2, NULL, \'class\', \'buildIndexList\', \'{"storeId":"2","entityIds":["9","22"]}\', 3, 0, \'\', 2);');
@@ -942,7 +588,6 @@ class QueueTest extends QueueTestCase
         $productIds = range(1, 99);
         $jsonProductIds = json_encode($productIds);
 
-        $this->clearQueueTable();
         $this->connection->query('INSERT INTO `algoliasearch_queue` (`job_id`, `pid`, `class`, `method`, `data`, `max_retries`, `retries`, `error_log`, `data_size`) VALUES
             (1, NULL, \'class\', \'buildIndexList\', \'{"storeId":"1","entityIds":' . $jsonProductIds . '}\', 3, 0, \'\', 99),
             (2, NULL, \'class\', \'buildIndexList\', \'{"storeId":"2","entityIds":["9","22"]}\', 3, 0, \'\', 2);');
@@ -986,8 +631,6 @@ class QueueTest extends QueueTestCase
         $this->setConfig(QueueHelper::NUMBER_OF_JOB_TO_RUN, 10);
         $this->setConfig(ConfigHelper::NUMBER_OF_ELEMENT_BY_PAGE, 100);
 
-        $this->clearQueueTable();
-
         $productBatchQueueProcessor = $this->objectManager->get(ProductBatchQueueProcessor::class);
         $productBatchQueueProcessor->processBatch(1, range(1, 512));
 
@@ -1028,8 +671,6 @@ class QueueTest extends QueueTestCase
      */
     public function testDiscoverPendingStoreIdsReturnsOnlyClaimableStores()
     {
-        $this->clearQueueTable();
-
         $this->seedJob(['store_id' => 1]);
         $this->seedJob(['store_id' => 2]);
         $this->seedJob(['store_id' => 3]);
@@ -1051,8 +692,6 @@ class QueueTest extends QueueTestCase
      */
     public function testClaimedJobPrefersColumnStoreIdOverPayload()
     {
-        $this->clearQueueTable();
-
         $this->seedJob([
             'store_id' => 1,
             'data' => '{"storeId":"2","entityIds":["9","22"]}',
@@ -1073,7 +712,6 @@ class QueueTest extends QueueTestCase
      */
     public function testStoreScopedClaimOnlyClaimsItsOwnStoreRows()
     {
-        $this->clearQueueTable();
         $this->setConfig(ConfigHelper::NUMBER_OF_ELEMENT_BY_PAGE, 300);
 
         $this->seedJob(['store_id' => 1, 'data_size' => 1, 'data' => '{"storeId":"1","entityIds":["9"]}']);
@@ -1112,7 +750,6 @@ class QueueTest extends QueueTestCase
      */
     public function testScopedClaimsAreDisjointAcrossInstancesAndDrainPerStore()
     {
-        $this->clearQueueTable();
         $this->setConfig(ConfigHelper::NUMBER_OF_ELEMENT_BY_PAGE, 300);
 
         // 200 entityIds per row: two rows would exceed the 300 batch size, so they never merge
@@ -1174,7 +811,6 @@ class QueueTest extends QueueTestCase
      */
     public function testUnfilteredClaimStillSpansStores()
     {
-        $this->clearQueueTable();
         $this->setConfig(ConfigHelper::NUMBER_OF_ELEMENT_BY_PAGE, 300);
 
         $this->seedJob(['store_id' => 1]);

@@ -23,15 +23,6 @@ class ProcessQueueCommandTest extends QueueTestCase
         parent::setUp();
 
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-
-        $this->clearQueueTable();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->clearQueueTable();
-
-        parent::tearDown();
     }
 
     /**

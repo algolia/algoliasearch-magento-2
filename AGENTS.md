@@ -13,10 +13,11 @@ Algolia Search & Discovery extension for Magento 2 (`Algolia_AlgoliaSearch`). In
 - **`magento2-lint <path>`** - PHP-CS-Fixer (requires `composer global require algolia/magento2-tools`)
 - **`magento2-analyse <path>`** - PHPStan level 1 (same global install)
 - **`magento2-test <path>`** - Run all quality checks in dry-run mode
+- **`npm test`** - Run the frontend (JS) unit tests with Vitest (run `npm install` once first) - no Magento needed. Read [.claude/reference/testing/frontend-javascript.md](.claude/reference/testing/frontend-javascript.md) before writing or changing JS tests
 
 ### Validating Changes Without Tests
 
-This repo is a Magento 2 extension - unit/integration tests require a full Magento environment (Docker or otherwise) and cannot be run from this checkout alone. When tests are unavailable:
+This repo is a Magento 2 extension - PHP unit/integration tests require a full Magento environment (Docker or otherwise) and cannot be run from this checkout alone. When tests are unavailable:
 
 - Follow existing patterns in the same directory for new/modified classes
 - Verify DI wiring in `etc/di.xml` when adding new classes or interfaces
@@ -39,6 +40,13 @@ vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist \
 cd <magento_root>/dev/tests/integration
 ../../../vendor/bin/phpunit ../../../vendor/algolia/algoliasearch-magento-2/Test/Integration/
 ```
+
+**Frontend (JS) unit tests** (no Magento environment needed):
+```bash
+npm install   # once
+npm test
+```
+Tests live in `Test/Js` and run in CI through the `frontend-tests` job. Guidelines: [.claude/reference/testing/frontend-javascript.md](.claude/reference/testing/frontend-javascript.md).
 
 ## Before Making Code Changes
 

@@ -6,7 +6,6 @@ use Algolia\AlgoliaSearch\Console\Command\Queue\ProcessQueueCommand;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
 use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
 use Magento\Framework\Console\Cli;
-use Magento\Store\Api\StoreRepositoryInterface;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -19,16 +18,11 @@ use Symfony\Component\Console\Output\BufferedOutput;
  */
 class ProcessQueueCommandTest extends QueueTestCase
 {
-    /** @var StoreRepositoryInterface */
-    private $storeRepository;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
-
-        $this->storeRepository = $this->objectManager->get(StoreRepositoryInterface::class);
 
         $this->clearQueueTable();
     }
@@ -72,21 +66,13 @@ class ProcessQueueCommandTest extends QueueTestCase
 
         $this->assertSame(Cli::RETURN_SUCCESS, $exitCode);
 
-        $rows = $this->fetchQueueRows();
+        $this->assertSame(0, $this->countJobsForStore($defaultStoreId), 'Requested store jobs must be drained');
 
-        $defaultStoreRows = array_values(array_filter(
-            $rows,
-            fn (array $row) => (int) $row['store_id'] === (int) $defaultStore->getId()
-        ));
-        $this->assertCount(0, $defaultStoreRows, 'Requested store jobs must be drained');
-
-        $secondStoreRows = array_values(array_filter(
-            $rows,
-            fn (array $row) => (int) $row['store_id'] === (int) $secondStore->getId()
-        ));
-        $this->assertCount(1, $secondStoreRows, 'Other store job must remain in the queue');
-        $this->assertNull($secondStoreRows[0]['pid'], 'Other store job must stay unclaimed');
-        $this->assertNull($secondStoreRows[0]['locked_at'], 'Other store job must stay unlocked');
+        $remainingRows = $this->fetchQueueRows();
+        $this->assertCount(1, $remainingRows, 'Other store job must remain in the queue');
+        $this->assertSame($secondStoreId, (int) $remainingRows[0]['store_id']);
+        $this->assertNull($remainingRows[0]['pid'], 'Other store job must stay unclaimed');
+        $this->assertNull($remainingRows[0]['locked_at'], 'Other store job must stay unlocked');
     }
 
     /**
@@ -121,10 +107,7 @@ class ProcessQueueCommandTest extends QueueTestCase
         [$exitCode] = $this->runCommand([$defaultStoreId]);
         $this->assertSame(Cli::RETURN_FAILURE, $exitCode);
 
-        $failedRow = $this->connection->fetchRow(
-            'SELECT retries, error_log FROM algoliasearch_queue WHERE store_id = ?',
-            [$defaultStoreId]
-        );
+        $failedRow = $this->fetchJobRow($defaultStoreId);
         $this->assertNotNull($failedRow, 'A failed job must be preserved for retries.');
         $this->assertSame(1, (int) $failedRow['retries']);
         $this->assertNotEmpty($failedRow['error_log']);

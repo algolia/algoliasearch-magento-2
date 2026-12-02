@@ -11,7 +11,6 @@ use Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Service\Product\IndexBuilder as ProductIndexBuilder;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Api\Data\StoreInterface;
-use Magento\Store\Api\StoreRepositoryInterface;
 use RuntimeException;
 use Throwable;
 
@@ -27,10 +26,6 @@ use Throwable;
  */
 class FailureIsolationTest extends QueueTestCase
 {
-    private const string MOVE_METHOD = 'moveIndexWithSetSettings';
-
-    private StoreRepositoryInterface $storeRepository;
-
     private Queue $queue;
 
     private int $secondStoreId;
@@ -41,7 +36,6 @@ class FailureIsolationTest extends QueueTestCase
 
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
 
-        $this->storeRepository = $this->objectManager->get(StoreRepositoryInterface::class);
         $this->queue = $this->objectManager->create(Queue::class);
 
         $secondStore = $this->storeRepository->get('fixture_second_store');
@@ -67,8 +61,6 @@ class FailureIsolationTest extends QueueTestCase
     {
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '1');
 
-        $failedStoreId = $this->nonexistentStoreId();
-
         $tmpIndexOptions = $this->getIndexOptions('products', $this->secondStoreId, true);
         $productionIndexOptions = $this->getIndexOptions('products', $this->secondStoreId, false);
 
@@ -80,17 +72,11 @@ class FailureIsolationTest extends QueueTestCase
         $this->algoliaConnector->waitLastTask($this->secondStoreId);
 
         // Seed failed job first so it keeps the lower job_id and is fetched before B's moveIndex job
-        $this->seedJob([
-            'store_id' => $failedStoreId,
-            'class' => ProductIndexBuilder::class,
-            'method' => 'buildIndexList',
-            'data' => json_encode(['entityIds' => ['9']]),
-            'is_full_reindex' => 1,
-        ]);
+        $failedStoreId = $this->seedFailingJob();
         $this->seedJob([
             'store_id' => $this->secondStoreId,
             'class' => IndexMover::class,
-            'method' => self::MOVE_METHOD,
+            'method' => Queue::MOVE_INDEX_METHOD_NAME,
             'data' => json_encode([
                 'tmpIndexName' => $tmpIndexOptions->getIndexName(),
                 'indexName' => $productionIndexOptions->getIndexName(),
@@ -127,15 +113,7 @@ class FailureIsolationTest extends QueueTestCase
     {
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '0');
 
-        $failedStoreId = $this->nonexistentStoreId();
-
-        $this->seedJob([
-            'store_id' => $failedStoreId,
-            'class' => ProductIndexBuilder::class,
-            'method' => 'buildIndexList',
-            'data' => json_encode(['entityIds' => ['9']]),
-            'is_full_reindex' => 1,
-        ]);
+        $failedStoreId = $this->seedFailingJob();
         $this->seedJob([
             'store_id' => $this->secondStoreId,
             'class' => IndicesConfigurator::class,
@@ -193,32 +171,28 @@ class FailureIsolationTest extends QueueTestCase
     }
 
     /**
-     * @return array{retries: string, error_log: string, pid: null|string}|null
+     * Seed a job for a non existent store and return the associated ID
+     * @return int a nonexistent store ID
      */
-    private function fetchJobRow(int $storeId): ?array
+    private function seedFailingJob(): int
     {
-        $row = $this->connection->fetchRow(
-            'SELECT retries, error_log, pid FROM algoliasearch_queue WHERE store_id = ?',
-            [$storeId]
-        );
-
-        return $row ?: null;
-    }
-
-    private function countJobsForStore(int $storeId): int
-    {
-        return (int) $this->connection->fetchOne(
-            'SELECT COUNT(*) FROM algoliasearch_queue WHERE store_id = ?',
-            [$storeId]
-        );
+        $failedStoreId = $this->nonexistentStoreId();
+        $this->seedJob([
+            'store_id' => $failedStoreId,
+            'class' => ProductIndexBuilder::class,
+            'method' => 'buildIndexList',
+            'data' => json_encode(['entityIds' => ['9']]),
+            'is_full_reindex' => 1,
+        ]);
+        return $failedStoreId;
     }
 
     private function countMoveIndexJobs(): int
     {
-        return (int) $this->connection->fetchOne(
-            'SELECT COUNT(*) FROM algoliasearch_queue WHERE class = ? AND method = ?',
-            [IndexMover::class, self::MOVE_METHOD]
-        );
+        return $this->countJobs([
+            'class' => IndexMover::class,
+            'method' => Queue::MOVE_INDEX_METHOD_NAME,
+        ]);
     }
 
     private function waitForObject(

@@ -5,10 +5,13 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
+use Magento\Store\Api\StoreRepositoryInterface;
 
 abstract class QueueTestCase extends TestCase
 {
     protected AdapterInterface $connection;
+
+    protected StoreRepositoryInterface $storeRepository;
 
     protected function setUp(): void
     {
@@ -17,6 +20,7 @@ abstract class QueueTestCase extends TestCase
         /** @var ResourceConnection $resource */
         $resource = $this->objectManager->get(ResourceConnection::class);
         $this->connection = $resource->getConnection();
+        $this->storeRepository = $this->objectManager->get(StoreRepositoryInterface::class);
     }
 
     protected function clearQueueTable(): void
@@ -67,5 +71,39 @@ abstract class QueueTestCase extends TestCase
         return $this->connection->query(
             'SELECT job_id, store_id, pid, locked_at FROM algoliasearch_queue ORDER BY job_id'
         )->fetchAll();
+    }
+
+    /**
+     * Fetch the first job row found for a given store.
+     *
+     * @return array{retries: string, error_log: string, pid: null|string}|null
+     */
+    protected function fetchJobRow(int $storeId): ?array
+    {
+        $row = $this->connection->fetchRow(
+            'SELECT retries, error_log, pid FROM algoliasearch_queue WHERE store_id = ?',
+            [$storeId]
+        );
+
+        return $row ?: null;
+    }
+
+    /**
+     * @param array<string, string|int> $criteria column => value, ANDed together
+     */
+    protected function countJobs(array $criteria = []): int
+    {
+        $select = $this->connection->select()->from('algoliasearch_queue', 'COUNT(*)');
+
+        foreach ($criteria as $column => $value) {
+            $select->where($column . ' = ?', $value);
+        }
+
+        return (int) $this->connection->fetchOne($select);
+    }
+
+    protected function countJobsForStore(int $storeId): int
+    {
+        return $this->countJobs(['store_id' => $storeId]);
     }
 }

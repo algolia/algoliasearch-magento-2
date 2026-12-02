@@ -87,12 +87,12 @@ class RateLimitDegradationTest extends QueueTestCase
 
         $this->assertGreaterThan(
             0,
-            $stub->invocationCount,
+            $stub->getInvocationCount(),
             'ThrottlingAlgoliaConnector was never reached: addSharedInstance did not replace the connector used by job execution.'
         );
         $this->assertGreaterThan(
             0,
-            $stub->throttledCount,
+            $stub->getThrottledCount(),
             'The throttled store never exercised the stub: the job execution path bypassed the replaced connector.'
         );
 
@@ -141,7 +141,7 @@ class RateLimitDegradationTest extends QueueTestCase
 
         $this->assertGreaterThan(
             0,
-            $stub->throttledCount,
+            $stub->getThrottledCount(),
             'The throttled store never exercised the stub: the job execution path bypassed the replaced connector.'
         );
 

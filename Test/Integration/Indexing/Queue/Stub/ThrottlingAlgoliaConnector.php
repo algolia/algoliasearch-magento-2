@@ -15,16 +15,18 @@ class ThrottlingAlgoliaConnector extends AlgoliaConnector
     /** @var array<int, int> Remaining simulated 429 failures, keyed by store ID */
     private array $failuresRemainingByStore = [];
 
-    public int $invocationCount = 0 {
-        get {
-            return $this->invocationCount;
-        }
+    private int $invocationCount = 0;
+
+    private int $throttledCount = 0;
+
+    public function getInvocationCount(): int
+    {
+        return $this->invocationCount;
     }
 
-    public int $throttledCount = 0 {
-        get {
-            return $this->throttledCount;
-        }
+    public function getThrottledCount(): int
+    {
+        return $this->throttledCount;
     }
 
     /**

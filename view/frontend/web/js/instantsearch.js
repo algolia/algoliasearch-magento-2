@@ -67,7 +67,7 @@ define([
 
             this.setupWrapper(templateProcessor);
 
-            const search = instantsearch(this.getInstantSearchOptions());
+            const search = instantsearch(this.getClientOptions());
 
             search.client.addAlgoliaAgent(this.getAlgoliaAgent());
 
@@ -1121,6 +1121,48 @@ define([
         ////////////////////////////
 
         /**
+         * Initialize search experience either with search or composition client depending on the smart groups config
+         */
+        getClientOptions() {
+            if (algoliaCommon.smartGroups.isEnabled()) {
+                return this.getCompositionOptions();
+            }
+
+            return this.getInstantSearchOptions();
+        },
+
+        /**
+         * Get the routing config at call time to support mixins.
+         */
+        getRoutingConfig() {
+            return {
+                ...algoliaCommon.routing,
+                stateMapping: {
+                    ...algoliaCommon.routing.stateMapping,
+                    smartGroups: algoliaCommon.smartGroups,
+                },
+            };
+        },
+
+        /**
+         * Get the configuration options for creating the InstantSearch object (composition version)
+         *
+         * Triggers the hook: beforeInstantsearchInit
+         *
+         * @returns {*}
+         */
+        getCompositionOptions() {
+            return algoliaCommon.triggerHooks(
+                'beforeInstantsearchInit',
+                {
+                    searchClient  : this.getCompositionClient(),
+                    compositionID : algoliaCommon.smartGroups.getCompositionId(),
+                    routing       : this.getRoutingConfig(),
+                }
+            );
+        },
+
+        /**
          * Get the configuration options for creating the InstantSearch object
          * Docs: https://www.algolia.com/doc/api-reference/widgets/instantsearch/js/#options
          *
@@ -1134,7 +1176,7 @@ define([
                 {
                     searchClient: this.getSearchClient(),
                     indexName   : this.getProductIndexName(),
-                    routing     : algoliaCommon.routing,
+                    routing     : this.getRoutingConfig(),
                 }
             );
         },
@@ -1144,6 +1186,13 @@ define([
          */
         getSearchClient() {
             return algoliasearch(algoliaConfig.applicationId, algoliaConfig.apiKey);
+        },
+
+        /**
+         * Initialize composition client
+         */
+        getCompositionClient() {
+            return compositionClient(algoliaConfig.applicationId, algoliaConfig.apiKey);
         },
 
         /**

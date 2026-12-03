@@ -282,8 +282,8 @@ function e2e_usage(): string
           seed-job            --class=<fqcn> --method=<name> [--store=<id>] [--data=<json>]
                               [--max-retries=<n>] [--is-full-reindex=0|1] [--data-size=<n>]
           seed-failing-job    --store=<id> [--max-retries=<n>]
-                              Seeds a product buildIndexList job for a store that must not exist,
-                              so the job fails deterministically under job execution.
+                              Seeds a job whose method is outside Job::ALLOWED_HANDLERS for a valid
+                              store. Job::execute() rejects it, exercising the real failure path.
           seed-move-index     --store=<id> --tmp-index=<name> --index=<name>
                               Seeds the IndexMover::moveIndexWithSetSettings job.
           seed-config-job     --store=<id>
@@ -299,7 +299,10 @@ function e2e_usage(): string
                               Prints the first store ID absent from the store table (default 900-999).
           store-exists        --store=<id>          Prints yes/no, exits 1 when absent.
           max-log-id                                Prints the highest algoliasearch_queue_log ID.
-          logs                [--after-id=<id>]     Prints queue log rows as a JSON array.
+          pending-stores                            Prints store IDs with claimable jobs, FIFO ordered.
+          logs                [--after-id=<id>] [--store=<id[,id]>] [--field=<column>]
+                              Prints queue log rows as a JSON array, or one raw column value per
+                              matching row when --field is given.
           lock-timeout                              Prints @@innodb_lock_wait_timeout.
           ping                                      Prints OK when the database is reachable.
           help                                      Prints this message.
@@ -344,19 +347,23 @@ function e2e_queue_fixtures_main(array $argv): void
                 $storeId = (int) e2e_required_option($options, 'store');
                 $pdo = e2e_connect();
 
-                if (e2e_store_exists($pdo, $storeId)) {
+                if (!e2e_store_exists($pdo, $storeId)) {
                     e2e_error(
-                        'Store ' . $storeId . ' exists. The failing product buildIndexList job requires a '
-                        . 'store ID that is absent from the store table.'
+                        'Store ' . $storeId . ' does not exist. The failing job must target a valid store '
+                        . 'so worker and orchestrator mode reach job execution instead of exiting during '
+                        . 'store resolution.'
                     );
                 }
 
                 $jobId = e2e_insert_job(
                     $pdo,
                     [
+                        // Real handler class, method outside Job::ALLOWED_HANDLERS: the allow-list
+                        // check in Job::execute() throws, so claiming, retries and failure recording
+                        // run exactly as they do for a handler that fails on its own.
                         'class' => 'Algolia\AlgoliaSearch\Service\Product\IndexBuilder',
-                        'method' => 'buildIndexList',
-                        'data' => json_encode(['entityIds' => ['9']]),
+                        'method' => 'e2e-invalid-handler',
+                        'data' => '{}',
                         'store_id' => $storeId,
                         'max_retries' => (int) (e2e_option($options, 'max-retries') ?? '3'),
                         'data_size' => 1,
@@ -577,16 +584,61 @@ function e2e_queue_fixtures_main(array $argv): void
 
                 break;
             case 'logs':
-                $options = e2e_parse_options($args, ['after-id']);
+                $options = e2e_parse_options($args, ['after-id', 'store', 'field']);
                 $afterId = (int) (e2e_option($options, 'after-id') ?? '0');
+                $columns = ['id', 'started', 'duration', 'processed_jobs', 'with_empty_queue', 'store_id', 'run_id'];
+                $where = ['id > ?'];
+                $params = [$afterId];
+                $storeOption = e2e_option($options, 'store');
+
+                if ($storeOption !== null) {
+                    $storeIds = array_map(
+                        static fn (string $id) => (int) trim($id),
+                        explode(',', $storeOption)
+                    );
+                    $where[] = 'store_id IN (' . implode(', ', array_fill(0, count($storeIds), '?')) . ')';
+                    $params = array_merge($params, $storeIds);
+                }
+
+                $field = e2e_option($options, 'field');
+
+                if ($field !== null && !in_array($field, $columns, true)) {
+                    throw new InvalidArgumentException(
+                        'Unknown log column "' . $field . '". Allowed columns: ' . implode(', ', $columns)
+                    );
+                }
+
                 $pdo = e2e_connect();
                 $statement = $pdo->prepare(
-                    'SELECT id, started, duration, processed_jobs, with_empty_queue, store_id, run_id'
+                    'SELECT ' . implode(', ', $columns)
                     . ' FROM ' . e2e_table('algoliasearch_queue_log')
-                    . ' WHERE id > ? ORDER BY id'
+                    . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY id'
                 );
-                $statement->execute([$afterId]);
-                e2e_out(json_encode($statement->fetchAll(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                $statement->execute($params);
+                $rows = $statement->fetchAll();
+
+                if ($field !== null) {
+                    foreach ($rows as $row) {
+                        e2e_out($row[$field] === null ? 'NULL' : (string) $row[$field]);
+                    }
+
+                    break;
+                }
+
+                e2e_out(json_encode($rows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+                break;
+            case 'pending-stores':
+                $pdo = e2e_connect();
+                $statement = $pdo->query(
+                    'SELECT store_id FROM ' . e2e_table('algoliasearch_queue')
+                    . ' WHERE pid IS NULL AND retries < max_retries AND store_id IS NOT NULL'
+                    . ' GROUP BY store_id ORDER BY MIN(job_id)'
+                );
+
+                foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $storeId) {
+                    e2e_out((string) $storeId);
+                }
 
                 break;
             case 'lock-timeout':

@@ -34,7 +34,7 @@ unset, so a container that already has a working Magento can omit them.
 | `DB_NAME` | No | Database name. Falls back to `db.connection.default.dbname`. |
 | `DB_USER` | No | Database user. Falls back to `db.connection.default.username`. |
 | `DB_PASS` | No | Database password. Falls back to `db.connection.default.password`. |
-| `STORE_A_ID` | Scenario | First store ID. See "Store A contract" below. |
+| `STORE_A_ID` | Scenario | Failing store ID. Must be a valid, Algolia-enabled store view. See "Store A contract" below. |
 | `STORE_B_ID` | Scenario | Second store ID. Must be a valid, Algolia-enabled store view. |
 
 `db.table_prefix` is honoured for every table the helpers touch.
@@ -42,6 +42,9 @@ unset, so a container that already has a working Magento can omit them.
 ## Prerequisites
 
 - Magento is installed, the extension is enabled, and the queue is active.
+- The indexing queue is empty before a scenario starts. Each scenario seeds its own rows and
+  deletes them in its cleanup trap. Rows left behind by an aborted run must be cleared first;
+  `pending-stores` lists the stores that would otherwise be picked up.
 - Two store views have Algolia credentials, indexing enabled, and a distinct index prefix.
   Give the test environment its own prefix so cleanup never touches shared indices.
 - The PHP binary running the helpers has `pdo_mysql`.
@@ -86,7 +89,9 @@ php lib/queue_fixtures.php get --store="$STORE_A_ID" --field=retries
 php lib/queue_fixtures.php get --store="$STORE_A_ID" --all
 php lib/queue_fixtures.php count --store="$STORE_B_ID" --pid=null
 php lib/queue_fixtures.php job-id --store="$STORE_A_ID"
-php lib/queue_fixtures.php logs --after-id="$BEFORE_LOG_ID"
+php lib/queue_fixtures.php pending-stores
+php lib/queue_fixtures.php logs --after-id="$BEFORE_LOG_ID" \
+    --store="$STORE_A_ID,$STORE_B_ID" --field=run_id
 php lib/queue_fixtures.php lock-timeout
 
 # Clean up (never deletes the whole queue)
@@ -94,12 +99,14 @@ php lib/queue_fixtures.php delete --job-id=12,13
 php lib/queue_fixtures.php delete --store="$STORE_B_ID"
 ```
 
-`seed-failing-job` requires a store ID that is absent from the `store` table, because the
-product `buildIndexList` job fails while resolving that store's configuration. Use
-`nonexistent-store-id` to pick one instead of hard-coding it.
+`seed-failing-job` requires a *valid* store ID and seeds a real handler class with a method
+outside `Job::ALLOWED_HANDLERS`. `Job::execute()` rejects the method before any handler runs,
+so the queue still claims the row, increments `retries`, writes `error_log` and clears `pid`.
+This is deliberate: worker and orchestrator mode resolve store names before claiming jobs, so a
+nonexistent store would exit non-zero without ever exercising job execution.
 
-All values are validated: unknown or repeated options, invalid JSON and missing required
-options exit 2 with a usage hint. Database failures exit 1.
+All values are validated: unknown or repeated options, invalid JSON, unknown columns and
+missing required options exit non-zero with a usage hint. Database failures also exit 1.
 
 ## lib/hold_lock.php
 
@@ -147,15 +154,29 @@ fail the scenario.
 ## Store A contract
 
 Failure scenarios need a job that fails deterministically during **job execution** so the
-queue records `retries` and `error_log`. `seed-failing-job` achieves that with a product
-`buildIndexList` job for a nonexistent store ID.
+queue records `retries` and `error_log`. `seed-failing-job` seeds a real handler class
+(`Service\Product\IndexBuilder`) with a method outside `Job::ALLOWED_HANDLERS`. The allow-list
+check in `Job::execute()` throws `Unauthorized job handler` before the handler body or any
+network access, while the surrounding claim, retry and failure-recording path runs normally.
+That makes the failure deterministic and offline, yet still exercises the job execution
+mechanic rather than a store-resolution shortcut.
 
-Be aware of the process boundary: `algolia:queue:process <storeId>` (worker mode) resolves
-the store name before claiming jobs and exits non-zero for an unknown store. A nonexistent
-`STORE_A_ID` therefore never reaches job execution in worker or orchestrator mode. Scenarios
-that assert on `retries`/`error_log` must run the failing job through a path that executes
-it, or assert the early-exit semantics instead. Do not change production code to fit a
-scenario; adjust the scenario or escalate.
+`STORE_A_ID` must therefore be a valid, Algolia-enabled store view. `algolia:queue:process
+<storeId>` (worker mode) resolves the store name before claiming jobs and exits non-zero for
+an unknown store, so a nonexistent `STORE_A_ID` never reaches job execution in worker or
+orchestrator mode. 
+
+Scenario invariants:
+
+- The queue must be empty before seeding (check with `pending-stores`). The orchestrator
+  discovers every store with claimable rows, so stray jobs from other stores change the worker
+  set and the summary.
+- Use `--max-processes=2` (or the number of stores under test) so the orchestrator does not
+  fall back to sequential processing. Assert on the `Processing ... in parallel` line to catch
+  that fallback.
+- Lock scenarios promote a throwaway products tmp index over store A's production index. That
+  is destructive to store A's product data; run on a disposable instance and clean up both A
+  indices rather than restoring them.
 
 ## Scenario inventory
 

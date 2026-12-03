@@ -111,6 +111,10 @@ class FailureIsolationTest extends QueueTestCase
         $this->assertNotNull($failedRow, 'The failing store job must be preserved for retries.');
         $this->assertSame(1, (int) $failedRow['retries']);
         $this->assertNotEmpty($failedRow['error_log']);
+        $this->assertStringContainsString(
+            "The store that was requested wasn't found. Verify the store and try again",
+            $failedRow['error_log']
+        );
         $this->assertNull($failedRow['pid']);
 
         $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The healthy store job must be drained.');

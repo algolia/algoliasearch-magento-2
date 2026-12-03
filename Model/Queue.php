@@ -52,7 +52,6 @@ class Queue
     protected array $staticJobMethods = [
         'saveConfigurationToAlgolia',
         'moveIndexWithSetSettings',
-        'deleteObjects',
     ];
 
     /** @var array<string, mixed> */

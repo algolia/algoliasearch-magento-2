@@ -133,11 +133,14 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             },
         }),
         stateMapping: {
+            smartGroups,
+
             // Key under which InstantSearch stores the product results in uiState
-            getUiStateIndexKey: () =>
-                smartGroups.isEnabled()
-                    ? smartGroups.getCompositionId()
-                    : algoliaConfig.indexName + '_products',
+            getUiStateIndexKey: function () {
+                return this.smartGroups.isEnabled()
+                    ? this.smartGroups.getCompositionId()
+                    : algoliaConfig.indexName + '_products';
+            },
             stateToRoute: function (uiState) {
                 var productIndexName = this.getUiStateIndexKey();
                 var uiStateProductIndex = uiState[productIndexName] || {};

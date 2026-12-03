@@ -1132,6 +1132,19 @@ define([
         },
 
         /**
+         * Get the routing config at call time to support mixins.
+         */
+        getRoutingConfig() {
+            return {
+                ...algoliaCommon.routing,
+                stateMapping: {
+                    ...algoliaCommon.routing.stateMapping,
+                    smartGroups: algoliaCommon.smartGroups,
+                },
+            };
+        },
+
+        /**
          * Get the configuration options for creating the InstantSearch object (composition version)
          *
          * Triggers the hook: beforeInstantsearchInit
@@ -1144,7 +1157,7 @@ define([
                 {
                     searchClient  : this.getCompositionClient(),
                     compositionID : algoliaCommon.smartGroups.getCompositionId(),
-                    routing       : algoliaCommon.routing,
+                    routing       : this.getRoutingConfig(),
                 }
             );
         },
@@ -1163,7 +1176,7 @@ define([
                 {
                     searchClient: this.getSearchClient(),
                     indexName   : this.getProductIndexName(),
-                    routing     : algoliaCommon.routing,
+                    routing     : this.getRoutingConfig(),
                 }
             );
         },

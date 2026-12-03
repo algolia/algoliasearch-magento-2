@@ -133,6 +133,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             },
         }),
         stateMapping: {
+            // Reference refreshed at call time by instantsearch.js:getRoutingConfig() to support mixins
             smartGroups,
 
             // Key under which InstantSearch stores the product results in uiState

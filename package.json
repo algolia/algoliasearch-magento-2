@@ -1,0 +1,17 @@
+{
+  "name": "algolia-algoliasearch-magento-frontend-tests",
+  "private": true,
+  "description": "Frontend unit tests for the Algolia_AlgoliaSearch Magento module",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.4",
+    "jquery": "^3.7.1",
+    "jsdom": "^26.1.0",
+    "vitest": "^3.2.4"
+  }
+}

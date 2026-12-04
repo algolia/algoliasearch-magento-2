@@ -11,3 +11,7 @@ node_modules/
 dev/bin/auth.json
 .claude/settings.local.json
 .php-cs-fixer.cache
+
+# Frontend tests
+coverage/
+test-results/

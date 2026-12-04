@@ -1,5 +1,4 @@
 composer.lock
-package-lock.json
 vendor/
 .php_cs.cache
 

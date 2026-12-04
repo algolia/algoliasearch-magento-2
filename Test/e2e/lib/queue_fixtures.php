@@ -14,7 +14,8 @@
  *   DB_PASS       database password (falls back to env.php; an empty value is valid)
  *
  * Machine-readable output: seed commands print "JOB_ID=<id>", get prints JSON
- * (or a raw value with --field), count and max-log-id print integers.
+ * (or a raw value with --field), count and max-log-id print integers, config-get
+ * prints the raw core_config_data value (exit 3 when no row exists).
  *
  * Usage: php lib/queue_fixtures.php <command> [--option=value ...]
  * Run with the "help" command for the full inventory.
@@ -273,6 +274,22 @@ function e2e_validate_json_option(array $options, string $name): ?string
     return $value;
 }
 
+/**
+ * @param array<string, string|true> $options
+ *
+ * @return array{0: string, 1: string, 2: int} path, scope, scope ID
+ */
+function e2e_config_target(array $options): array
+{
+    $scope = e2e_option($options, 'scope') ?? 'default';
+
+    if (!in_array($scope, ['default', 'websites', 'stores'], true)) {
+        throw new InvalidArgumentException('Option --scope must be one of: default, websites, stores.');
+    }
+
+    return [e2e_required_option($options, 'path'), $scope, (int) (e2e_option($options, 'scope-id') ?? '0')];
+}
+
 function e2e_usage(): string
 {
     return <<<'USAGE'
@@ -291,7 +308,8 @@ function e2e_usage(): string
           get                 (--job-id=<id[,id]> | --store=<id>) [--all] [--field=<column>]
                               Prints job rows as JSON, or a single raw column value.
           job-id              --store=<id>          Prints the lowest pending job ID for a store.
-          count               [--store=<id>] [--class=<fqcn>] [--method=<name>] [--pid=null|set]
+          count               [--job-id=<id[,id]>] [--store=<id>] [--class=<fqcn>]
+                              [--method=<name>] [--pid=null|set]
                               Prints the number of matching queue rows.
           delete              (--job-id=<id[,id]> | --store=<id>)
                               Deletes matching queue rows and prints DELETED=<count>.
@@ -304,6 +322,13 @@ function e2e_usage(): string
                               Prints queue log rows as a JSON array, or one raw column value per
                               matching row when --field is given.
           lock-timeout                              Prints @@innodb_lock_wait_timeout.
+          config-get          --path=<path> [--scope=<scope>] [--scope-id=<id>]
+                              Prints the raw core_config_data value; exits 3 when no row exists.
+          config-set          --path=<path> --value=<value> [--scope=<scope>] [--scope-id=<id>]
+                              Upserts a core_config_data row. Prints CONFIG=<path>=<value>.
+          config-delete       --path=<path> [--scope=<scope>] [--scope-id=<id>]
+                              Deletes matching rows. Prints DELETED=<count>.
+                              Call bin/magento cache:clean config after any config write.
           ping                                      Prints OK when the database is reachable.
           help                                      Prints this message.
         USAGE;
@@ -488,10 +513,16 @@ function e2e_queue_fixtures_main(array $argv): void
 
                 break;
             case 'count':
-                $options = e2e_parse_options($args, ['store', 'class', 'method', 'pid']);
+                $options = e2e_parse_options($args, ['job-id', 'store', 'class', 'method', 'pid']);
                 $pdo = e2e_connect();
                 $where = [];
                 $params = [];
+                $jobIds = e2e_job_ids($options);
+
+                if ($jobIds !== []) {
+                    $where[] = 'job_id IN (' . implode(', ', array_fill(0, count($jobIds), '?')) . ')';
+                    $params = array_merge($params, $jobIds);
+                }
 
                 foreach (['store' => 'store_id', 'class' => 'class', 'method' => 'method'] as $key => $column) {
                     $value = e2e_option($options, $key);
@@ -644,6 +675,53 @@ function e2e_queue_fixtures_main(array $argv): void
             case 'lock-timeout':
                 $pdo = e2e_connect();
                 e2e_out((string) (int) $pdo->query('SELECT @@innodb_lock_wait_timeout')->fetchColumn());
+
+                break;
+            case 'config-get':
+                $options = e2e_parse_options($args, ['path', 'scope', 'scope-id']);
+                [$path, $scope, $scopeId] = e2e_config_target($options);
+                $statement = e2e_connect()->prepare(
+                    'SELECT value FROM ' . e2e_table('core_config_data')
+                    . ' WHERE scope = ? AND scope_id = ? AND path = ?'
+                );
+                $statement->execute([$scope, $scopeId, $path]);
+                $value = $statement->fetchColumn();
+
+                if ($value === false) {
+                    exit(3);
+                }
+
+                e2e_out($value === null ? '' : (string) $value);
+
+                break;
+            case 'config-set':
+                $options = e2e_parse_options($args, ['path', 'value', 'scope', 'scope-id']);
+                [$path, $scope, $scopeId] = e2e_config_target($options);
+
+                if (!array_key_exists('value', $options) || $options['value'] === true) {
+                    throw new InvalidArgumentException(
+                        'Missing required option --value=<value> (an empty value is allowed).'
+                    );
+                }
+
+                $value = (string) $options['value'];
+                e2e_connect()->prepare(
+                    'INSERT INTO ' . e2e_table('core_config_data')
+                    . ' (scope, scope_id, path, value, updated_at) VALUES (?, ?, ?, ?, NOW())'
+                    . ' ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = NOW()'
+                )->execute([$scope, $scopeId, $path, $value]);
+                e2e_out('CONFIG=' . $path . '=' . $value);
+
+                break;
+            case 'config-delete':
+                $options = e2e_parse_options($args, ['path', 'scope', 'scope-id']);
+                [$path, $scope, $scopeId] = e2e_config_target($options);
+                $statement = e2e_connect()->prepare(
+                    'DELETE FROM ' . e2e_table('core_config_data')
+                    . ' WHERE scope = ? AND scope_id = ? AND path = ?'
+                );
+                $statement->execute([$scope, $scopeId, $path]);
+                e2e_out('DELETED=' . $statement->rowCount());
 
                 break;
             case 'ping':

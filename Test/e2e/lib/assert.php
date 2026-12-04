@@ -70,6 +70,34 @@ function e2e_assert_not_contains(string $haystack, string $needle, string $messa
     e2e_assert_fail($message, 'output unexpectedly contains "' . $needle . '"');
 }
 
+/**
+ * @param string $regex Extended regular expression without delimiters
+ */
+function e2e_assert_matches(string $actual, string $regex, string $message): void
+{
+    if (preg_match('#' . str_replace('#', '\\#', $regex) . '#', $actual) === 1) {
+        e2e_assert_pass($message);
+
+        return;
+    }
+
+    e2e_assert_fail($message, 'no match for /' . $regex . '/');
+}
+
+/**
+ * @param string $regex Extended regular expression without delimiters
+ */
+function e2e_assert_not_matches(string $actual, string $regex, string $message): void
+{
+    if (preg_match('#' . str_replace('#', '\\#', $regex) . '#', $actual) !== 1) {
+        e2e_assert_pass($message);
+
+        return;
+    }
+
+    e2e_assert_fail($message, 'unexpected match for /' . $regex . '/');
+}
+
 function e2e_assert_true(mixed $actual, string $message): void
 {
     if (filter_var($actual, FILTER_VALIDATE_BOOLEAN)) {
@@ -202,6 +230,8 @@ function e2e_assert_usage(): string
           not-equals <actual> <unexpected> <message>
           contains <haystack> <needle> <message>
           not-contains <haystack> <needle> <message>
+          matches <actual> <regex> <message>          (regex without delimiters)
+          not-matches <actual> <regex> <message>
           true|false <actual> <message>
           empty|non-empty <actual> <message>
           null|not-null <actual> <message>
@@ -244,6 +274,16 @@ function e2e_assert_cli(array $argv): void
         case 'not-contains':
             [$haystack, $needle, $message] = e2e_assert_cli_arguments($args, 3);
             e2e_assert_not_contains($haystack, $needle, $message);
+
+            break;
+        case 'matches':
+            [$actual, $regex, $message] = e2e_assert_cli_arguments($args, 3);
+            e2e_assert_matches($actual, $regex, $message);
+
+            break;
+        case 'not-matches':
+            [$actual, $regex, $message] = e2e_assert_cli_arguments($args, 3);
+            e2e_assert_not_matches($actual, $regex, $message);
 
             break;
         case 'true':

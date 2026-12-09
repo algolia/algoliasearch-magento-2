@@ -1,0 +1,73 @@
+<?php
+
+namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub;
+
+use Algolia\AlgoliaSearch\Model\Queue\WorkerProcess;
+use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessFactory;
+use Magento\Framework\App\Bootstrap;
+use Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\TestFramework\Helper\Bootstrap as TestBootstrap;
+use Symfony\Component\Process\Process;
+
+/**
+ * Spawns workers that boot the integration sandbox instead of the real Magento installation.
+ *
+ * The child runs through the entry point script, which injects the sandbox MAGE_DIRS into
+ * $_SERVER before booting bin/magento. Config is read from the sandbox database, so it must
+ * be written there (see QueueTestCase::setConfigForChild()) rather than through CONFIG__ env
+ * vars: the sandbox config cache is warm and the placeholder override only applies on a miss.
+ */
+class SandboxWorkerProcessFactory extends WorkerProcessFactory
+{
+    public const string INIT_PARAMS_ENV_VAR = 'ALGOLIA_TEST_MAGE_INIT_PARAMS';
+
+    protected const int WORKER_TIMEOUT_SECONDS = 120;
+
+    public function create(int $storeId, ?string $runId = null): WorkerProcess
+    {
+        $process = $this->createProcess($this->buildCommand($storeId, $runId));
+
+        return $this->objectManager->create(TimedWorkerProcess::class, [
+            'storeId' => $storeId,
+            'process' => $process,
+        ]);
+    }
+
+    /**
+     * Builds a sandbox-booting process from an already assembled bin/magento command.
+     * Also used by tests that need one sequential child before exercising the pool.
+     *
+     * @param string[] $command
+     */
+    public function createProcess(array $command): Process
+    {
+        $command[1] = __DIR__ . '/sandbox_worker_entry.php';
+
+        $process = $this->processFactory->create([
+            'command' => $command,
+            'cwd' => BP,
+            'env' => [
+                self::INIT_PARAMS_ENV_VAR => json_encode($this->buildInitParams(), JSON_THROW_ON_ERROR),
+            ],
+        ]);
+        $process->setTimeout(self::WORKER_TIMEOUT_SECONDS);
+
+        return $process;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function buildInitParams(): array
+    {
+        $initParams = TestBootstrap::getInstance()->getAppInitParams();
+
+        // Application::getCustomDirs() intentionally omits ROOT (it passes the root separately),
+        // so InitParamListener would otherwise throw "Magento root directory is not specified."
+        $initParams[Bootstrap::INIT_PARAM_FILESYSTEM_DIR_PATHS][DirectoryList::ROOT] = [
+            DirectoryList::PATH => BP,
+        ];
+
+        return $initParams;
+    }
+}

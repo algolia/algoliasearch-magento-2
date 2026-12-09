@@ -4,7 +4,9 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
 use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
+use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
+use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Store\Api\Data\StoreInterface;
@@ -14,6 +16,18 @@ use Throwable;
 abstract class QueueTestCase extends TestCase
 {
     protected const SECOND_STORE_CODE = 'fixture_second_store';
+
+    protected const CHILD_CONFIG_SCOPE = 'default';
+
+    protected const CHILD_CONFIG_SCOPE_ID = 0;
+
+    /**
+     * Config rows written for spawned children, kept static so a leaked row from a failed
+     * test is cleaned by the next test's setUp in the same process.
+     *
+     * @var array<string, array{path: string, scope: string, scope_id: int}>
+     */
+    protected static array $childConfigRows = [];
 
     protected AdapterInterface $connection;
 
@@ -30,12 +44,14 @@ abstract class QueueTestCase extends TestCase
 
         // run as a safety measure in case prior tests error out without tearDown
         $this->clearQueueTable();
+        $this->clearChildConfig();
     }
 
     protected function tearDown(): void
     {
         if (isset($this->connection)) {
             $this->clearQueueTable();
+            $this->clearChildConfig();
         }
 
         parent::tearDown();
@@ -44,6 +60,77 @@ abstract class QueueTestCase extends TestCase
     protected function clearQueueTable(): void
     {
         $this->connection->query('TRUNCATE TABLE algoliasearch_queue');
+    }
+
+    /**
+     * Writes a config value where a spawned child will read it.
+     *
+     * The sandbox config cache is enabled and persistent, and the CONFIG__ env-var override only
+     * applies on a config cache miss. Writing to core_config_data and cleaning the config cache
+     * makes the value visible to the child deterministically, without baking it into the cache
+     * for later tests.
+     */
+    protected function setConfigForChild(
+        string $path,
+        string $value,
+        string $scope = self::CHILD_CONFIG_SCOPE,
+        int $scopeId = self::CHILD_CONFIG_SCOPE_ID
+    ): void {
+        $this->connection->insertOnDuplicate('core_config_data', [
+            'scope' => $scope,
+            'scope_id' => $scopeId,
+            'path' => $path,
+            'value' => $value,
+        ], ['value']);
+
+        self::$childConfigRows[$path . '|' . $scope . '|' . $scopeId] = [
+            'path' => $path,
+            'scope' => $scope,
+            'scope_id' => $scopeId,
+        ];
+
+        $this->objectManager->get(TypeListInterface::class)->cleanType('config');
+    }
+
+    /**
+     * Removes every config row written for a child process and refreshes the config cache.
+     */
+    protected function clearChildConfig(): void
+    {
+        if (!self::$childConfigRows) {
+            return;
+        }
+
+        foreach (self::$childConfigRows as $row) {
+            $this->connection->delete('core_config_data', [
+                'path = ?' => $row['path'],
+                'scope = ?' => $row['scope'],
+                'scope_id = ?' => $row['scope_id'],
+            ]);
+        }
+
+        self::$childConfigRows = [];
+
+        $this->objectManager->get(TypeListInterface::class)->cleanType('config');
+    }
+
+    /**
+     * Credentials, index prefix and queue activation for spawned children, at default scope so
+     * every fixture store inherits them.
+     */
+    protected function configureChildConfig(): void
+    {
+        $settings = [
+            ConfigHelper::APPLICATION_ID => getenv('ALGOLIA_APPLICATION_ID'),
+            ConfigHelper::SEARCH_ONLY_API_KEY => getenv('ALGOLIA_SEARCH_KEY'),
+            ConfigHelper::API_KEY => getenv('ALGOLIA_API_KEY'),
+            ConfigHelper::INDEX_PREFIX => $this->indexPrefix,
+            QueueHelper::IS_ACTIVE => '1',
+        ];
+
+        foreach ($settings as $path => $value) {
+            $this->setConfigForChild($path, (string) $value);
+        }
     }
 
     /**
@@ -162,10 +249,11 @@ abstract class QueueTestCase extends TestCase
      * Reset both index generations for a store and put one marker record in the temporary index,
      * so a successful promotion is observable in the production index.
      *
-     * @return array{0: IndexOptionsInterface, 1: IndexOptionsInterface, 2: string} tmp, production, marker ID
      * @throws \Algolia\AlgoliaSearch\Exceptions\AlgoliaException
      * @throws \Algolia\AlgoliaSearch\Exceptions\ExceededRetriesException
      * @throws \Magento\Framework\Exception\NoSuchEntityException
+     *
+     * @return array{0: IndexOptionsInterface, 1: IndexOptionsInterface, 2: string} tmp, production, marker ID
      */
     protected function seedTmpMarker(int $storeId, string $entity = 'products'): array
     {

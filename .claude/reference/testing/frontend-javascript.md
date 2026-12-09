@@ -65,7 +65,6 @@ describe('instantsearch › facets', () => {
 ## What NOT to test
 - InstantSearch / Autocomplete library behavior, or that a widget factory was called with *every* option verbatim when nothing branches.
 - Real rendering, layout, CSS, the first network search: that needs a browser (Playwright), not Vitest.
-- Template markup in `view/frontend/web/js/template/**`.
 - Private details of the AMD plumbing (`support/*`).
 
 ## Conventions and pitfalls

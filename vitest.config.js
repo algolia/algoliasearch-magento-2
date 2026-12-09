@@ -10,11 +10,12 @@ export default defineConfig({
         restoreMocks: true,
         coverage: {
             provider: 'v8',
-            include: [
-                'view/frontend/web/js/*.js',
-                'view/frontend/web/js/internals/*.js',
+            include: ['view/frontend/web/js/**/*.js'],
+            exclude: [
+                'view/frontend/web/js/lib/**',   // essentially "vendor"
+                'view/frontend/web/js/hooks.js', // customization stub
+                '**/*.min.js',
             ],
-            exclude: ['**/*.min.js'],
         },
     },
 });

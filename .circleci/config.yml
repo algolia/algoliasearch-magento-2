@@ -162,7 +162,7 @@ jobs:
 
   frontend-tests:
     docker:
-      - image: cimg/node:lts
+      - image: cimg/node:24.11
     steps:
       - checkout
       - restore_cache:

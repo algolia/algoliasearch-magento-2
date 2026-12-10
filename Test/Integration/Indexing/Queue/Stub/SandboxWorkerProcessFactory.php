@@ -29,11 +29,9 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
      */
     public function create(int $storeId, ?string $runId = null): WorkerProcess
     {
-        $process = $this->createProcess($this->buildCommand($storeId, $runId));
-
-        return $this->objectManager->create(TimedWorkerProcess::class, [
+        return $this->objectManager->create(WorkerProcess::class, [
             'storeId' => $storeId,
-            'process' => $process,
+            'process' => $this->createProcess($this->buildCommand($storeId, $runId)),
         ]);
     }
 
@@ -42,6 +40,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
      * Also used by tests that need one sequential child before exercising the pool.
      *
      * @param string[] $command
+     *
      * @throws \JsonException
      */
     public function createProcess(array $command): Process
@@ -53,7 +52,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
                 self::INIT_PARAMS_ENV_VAR => json_encode($this->buildInitParams(), JSON_THROW_ON_ERROR),
             ],
         ]);
-        $process->setTimeout(self::WORKER_TIMEOUT_SECONDS);
+        $process->setTimeout(self::WORKER_TIMEOUT_SECONDS); //prevent a hung test suite
 
         return $process;
     }

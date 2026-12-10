@@ -7,6 +7,7 @@ use Algolia\AlgoliaSearch\Model\Queue\Output\WorkerLineBufferFactory;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcess;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
 use Algolia\AlgoliaSearch\Test\TestCase;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 class WorkerProcessTest extends TestCase
@@ -217,6 +218,33 @@ class WorkerProcessTest extends TestCase
         $worker = new WorkerProcess(2, $process, $this->createWorkerLineBufferFactory(), $storeNameFetcher);
         $worker->readLines();
         $worker->readLines();
+    }
+
+    public function testIsRunningForwardsToTheUnderlyingProcess(): void
+    {
+        $process = $this->createStub(Process::class);
+        $process->method('isRunning')->willReturn(true);
+
+        $this->assertTrue($this->createObjectToTest(2, $process)->isRunning());
+    }
+
+    /**
+     * The Symfony process can produce a false positive if timed out.
+     * Ensure that it is treated as a failure.
+     */
+    public function testTimedOutProcessIsReportedAsTerminatedFailure(): void
+    {
+        $process = $this->createStub(Process::class);
+        $process->method('checkTimeout')->willThrowException(
+            new ProcessTimedOutException($process, ProcessTimedOutException::TYPE_GENERAL)
+        );
+        $process->method('isRunning')->willReturn(true);
+        $process->method('getExitCode')->willReturn(0);
+
+        $worker = $this->createObjectToTest(2, $process);
+
+        $this->assertFalse($worker->isRunning());
+        $this->assertSame(1, $worker->getEffectiveExitCode());
     }
 
     public function testEffectiveExitCodeKeepsARealExitCode(): void

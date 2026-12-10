@@ -62,6 +62,11 @@ abstract class QueueTestCase extends TestCase
         $this->connection->query('TRUNCATE TABLE algoliasearch_queue');
     }
 
+    protected function clearArchive(): void
+    {
+        $this->connection->query('DELETE FROM algoliasearch_queue_archive');
+    }
+
     /**
      * Writes a config value where a spawned child will read it.
      *
@@ -179,14 +184,40 @@ abstract class QueueTestCase extends TestCase
     }
 
     /**
+     * Queue log rows written under a given run ID, in execution order.
+     *
+     * @return array<int, array{
+     *     store_id: ?string,
+     *     started: string,
+     *     duration: string,
+     *     processed_jobs: string
+     * }>
+     */
+    protected function fetchLogRowsForRun(string $runId): array
+    {
+        return $this->connection->fetchAll(
+            'SELECT store_id, started, duration, processed_jobs'
+            . ' FROM algoliasearch_queue_log WHERE run_id = ? ORDER BY id',
+            [$runId]
+        );
+    }
+
+    /**
      * Fetch the first job row found for a given store.
      *
-     * @return array{retries: string, error_log: string, pid: null|string}|null
+     * @return array{
+     *     store_id: string,
+     *     retries: string,
+     *     error_log: string,
+     *     pid: null|string,
+     *     locked_at: null|string
+     * }|null
      */
     protected function fetchJobRow(int $storeId): ?array
     {
         $row = $this->connection->fetchRow(
-            'SELECT retries, error_log, pid FROM algoliasearch_queue WHERE store_id = ?',
+            'SELECT store_id, retries, error_log, pid, locked_at'
+            . ' FROM algoliasearch_queue WHERE store_id = ?',
             [$storeId]
         );
 

@@ -43,7 +43,7 @@ class RateLimitDegradationTest extends QueueTestCase
     {
         parent::setUp();
 
-        $this->connection->query('DELETE FROM algoliasearch_queue_archive');
+        $this->clearArchive();
 
         $this->setConfig(QueueHelper::IS_ACTIVE, '1');
         $this->setConfig(QueueHelper::USE_TMP_INDEX, '0');
@@ -62,7 +62,7 @@ class RateLimitDegradationTest extends QueueTestCase
         }
 
         if (isset($this->connection)) {
-            $this->connection->query('DELETE FROM algoliasearch_queue_archive');
+            $this->clearArchive();
         }
 
         parent::tearDown();

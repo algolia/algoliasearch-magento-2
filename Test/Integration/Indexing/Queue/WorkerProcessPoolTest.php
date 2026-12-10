@@ -11,6 +11,7 @@ use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProc
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\ExpressionConverter;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
@@ -50,6 +51,8 @@ class WorkerProcessPoolTest extends QueueTestCase
         $this->workerProcessFactory = $this->objectManager->create(SandboxWorkerProcessFactory::class);
         $this->storeNameFetcher = $this->objectManager->get(StoreNameFetcher::class);
         $this->deploymentConfig = $this->objectManager->get(DeploymentConfig::class);
+
+        $this->warmUpChildProcess();
     }
 
     protected function tearDown(): void
@@ -71,8 +74,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testPoolRunsSpawnedWorkerAgainstSandbox(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
 
         $runId = 'spawn-' . uniqid();
@@ -107,8 +108,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testParallelWorkersDrainTheirOwnStores(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
@@ -130,8 +129,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testWorkerLeavesOtherStoresRowsUnclaimed(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
@@ -140,10 +137,7 @@ class WorkerProcessPoolTest extends QueueTestCase
         $this->assertSame(0, $exitCodes[$this->storeId] ?? null);
         $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The requested store must drain.');
 
-        $remainingRow = $this->connection->fetchRow(
-            'SELECT store_id, pid, locked_at FROM algoliasearch_queue WHERE store_id = ?',
-            [$this->secondStoreId]
-        );
+        $remainingRow = $this->fetchJobRow($this->secondStoreId);
 
         $this->assertNotNull($remainingRow, 'The other store job must remain queued.');
         $this->assertNull($remainingRow['pid'], 'The other store job must stay unclaimed.');
@@ -156,8 +150,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testWorkerSkipsStoreWhoseLockIsHeld(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->secondStoreId);
 
         $lockName = $this->acquireStoreLock($this->secondStoreId);
@@ -199,8 +191,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testCapOfOneRunsWorkersOneAfterAnother(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
@@ -248,8 +238,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testFailingWorkerDoesNotAffectOtherStores(): void
     {
-        $this->warmUpChildProcess();
-
         // Seed bogus job
         $this->seedJob([
             'store_id' => $this->storeId,
@@ -285,8 +273,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testRunIdCorrelation(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
@@ -315,8 +301,6 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     public function testRelayedOutputIsPrefixed(): void
     {
-        $this->warmUpChildProcess();
-
         $this->seedSuccessJob($this->storeId);
 
         [$exitCodes, $output] = $this->runPool([$this->storeId], 1, 'prefixed-' . uniqid());
@@ -368,18 +352,6 @@ class WorkerProcessPoolTest extends QueueTestCase
         $exitCodes = $pool->run($storeIds, $maxProcesses, $reporter, $runId);
 
         return [$exitCodes, $output->fetch()];
-    }
-
-    /**
-     * @return array<int, array{store_id: ?string, started: string, duration: string, processed_jobs: string}>
-     */
-    private function fetchLogRowsForRun(string $runId): array
-    {
-        return $this->connection->fetchAll(
-            'SELECT store_id, started, duration, processed_jobs'
-            . ' FROM algoliasearch_queue_log WHERE run_id = ? ORDER BY id',
-            [$runId]
-        );
     }
 
     // PREFIX INSPECTION
@@ -460,11 +432,6 @@ class WorkerProcessPoolTest extends QueueTestCase
         $this->connection->query('SELECT RELEASE_LOCK(?)', [$lockName]);
     }
 
-    private function clearArchive(): void
-    {
-        $this->connection->query('DELETE FROM algoliasearch_queue_archive');
-    }
-
     // WARMER
 
     /**
@@ -491,10 +458,11 @@ class WorkerProcessPoolTest extends QueueTestCase
         }
         $output = [...$output, ...$worker->readLines()];
 
-        $this->assertSame(
-            0,
-            $worker->getEffectiveExitCode(),
-            'Warmup worker failed: ' . implode("\n", $output)
-        );
+        $exitCode = $worker->getEffectiveExitCode();
+        if ($exitCode !== 0) {
+            throw new RuntimeException(
+                'Warmup worker failed with exit code ' . $exitCode . ': ' . implode("\n", $output)
+            );
+        }
     }
 }

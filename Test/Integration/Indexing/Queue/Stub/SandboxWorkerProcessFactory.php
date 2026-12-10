@@ -47,7 +47,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
     {
         $process = $this->processFactory->create([
             'command' => $command,
-            'cwd' => BP,
+            'cwd' => $this->directoryList->getRoot(),
             'env' => [
                 self::INIT_PARAMS_ENV_VAR => json_encode($this->buildInitParams(), JSON_THROW_ON_ERROR),
             ],
@@ -85,7 +85,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
         // We include it explicitly here as well - otherwise InitParamListener would throw
         // "Magento root directory is not specified."
         $initParams[Bootstrap::INIT_PARAM_FILESYSTEM_DIR_PATHS][DirectoryList::ROOT] = [
-            DirectoryList::PATH => BP,
+            DirectoryList::PATH => $this->directoryList->getRoot(),
         ];
 
         return $initParams;

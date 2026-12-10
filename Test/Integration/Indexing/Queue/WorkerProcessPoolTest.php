@@ -2,7 +2,6 @@
 
 namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
-use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
 use Algolia\AlgoliaSearch\Model\Queue\Output\ConsoleQueueReporter;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
 use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
@@ -11,7 +10,6 @@ use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProc
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\DB\ExpressionConverter;
 use PHPUnit\Framework\Attributes\Group;
-use RuntimeException;
 use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
@@ -26,8 +24,6 @@ use Symfony\Component\Console\Output\BufferedOutput;
 #[Group('algolia_queue_workers')]
 class WorkerProcessPoolTest extends QueueTestCase
 {
-    private static bool $childWarmedUp = false;
-
     private SandboxWorkerProcessFactory $workerProcessFactory;
 
     private StoreNameFetcher $storeNameFetcher;
@@ -52,7 +48,7 @@ class WorkerProcessPoolTest extends QueueTestCase
         $this->storeNameFetcher = $this->objectManager->get(StoreNameFetcher::class);
         $this->deploymentConfig = $this->objectManager->get(DeploymentConfig::class);
 
-        $this->warmUpChildProcess();
+        $this->warmUpChildProcess($this->workerProcessFactory, $this->storeId);
     }
 
     protected function tearDown(): void
@@ -322,20 +318,6 @@ class WorkerProcessPoolTest extends QueueTestCase
     // HELPER METHODS
 
     /**
-     * Seeds a job whose handler is cheap and always succeeds for an existing store.
-     */
-    private function seedSuccessJob(int $storeId): void
-    {
-        $this->seedJob([
-            'store_id' => $storeId,
-            'class' => IndicesConfigurator::class,
-            'method' => 'saveConfigurationToAlgolia',
-            'data' => json_encode([]),
-            'data_size' => 1,
-        ]);
-    }
-
-    /**
      * @param int[] $storeIds
      *
      * @return array{0: array<int, int>, 1: string}
@@ -430,39 +412,5 @@ class WorkerProcessPoolTest extends QueueTestCase
     private function releaseStoreLock(string $lockName): void
     {
         $this->connection->query('SELECT RELEASE_LOCK(?)', [$lockName]);
-    }
-
-    // WARMER
-
-    /**
-     * Boots one child to completion before the pool cases, populating the sandbox generated
-     * code so concurrently spawned workers do not race on cold-start code generation.
-     *
-     * No jobs are actually intended to be processed by this execution.
-     */
-    private function warmUpChildProcess(): void
-    {
-        if (self::$childWarmedUp) {
-            return;
-        }
-
-        self::$childWarmedUp = true;
-
-        $worker = $this->workerProcessFactory->create($this->storeId);
-        $worker->start();
-
-        $output = [];
-        while ($worker->isRunning()) {
-            $output = [...$output, ...$worker->readLines()];
-            usleep(100000);
-        }
-        $output = [...$output, ...$worker->readLines()];
-
-        $exitCode = $worker->getEffectiveExitCode();
-        if ($exitCode !== 0) {
-            throw new RuntimeException(
-                'Warmup worker failed with exit code ' . $exitCode . ': ' . implode("\n", $output)
-            );
-        }
     }
 }

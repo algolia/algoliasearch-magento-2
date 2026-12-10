@@ -5,12 +5,15 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
+use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
+use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
 use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Api\StoreRepositoryInterface;
+use RuntimeException;
 use Throwable;
 
 abstract class QueueTestCase extends TestCase
@@ -28,6 +31,8 @@ abstract class QueueTestCase extends TestCase
      * @var array<string, array{path: string, scope: string, scope_id: int}>
      */
     protected static array $childConfigRows = [];
+
+    private static bool $childWarmedUp = false;
 
     protected AdapterInterface $connection;
 
@@ -167,6 +172,20 @@ abstract class QueueTestCase extends TestCase
         ], $overrides);
 
         $this->connection->insert('algoliasearch_queue', $row);
+    }
+
+    /**
+     * Seeds a job whose handler is cheap and always succeeds for an existing store.
+     */
+    protected function seedSuccessJob(int $storeId): void
+    {
+        $this->seedJob([
+            'store_id' => $storeId,
+            'class' => IndicesConfigurator::class,
+            'method' => 'saveConfigurationToAlgolia',
+            'data' => json_encode([]),
+            'data_size' => 1,
+        ]);
     }
 
     /**
@@ -332,5 +351,37 @@ abstract class QueueTestCase extends TestCase
             . ' (waited ' . $timeoutSeconds . 's for object ' . $objectId . ')'
             . ($lastError !== null ? ': ' . $lastError->getMessage() : '')
         );
+    }
+
+    /**
+     * Boots one child to completion before the spawned-worker cases, populating the sandbox
+     * generated code so concurrently spawned workers do not race on cold-start code generation.
+     *
+     * No jobs are actually intended to be processed by this execution.
+     */
+    protected function warmUpChildProcess(SandboxWorkerProcessFactory $workerProcessFactory, int $storeId): void
+    {
+        if (self::$childWarmedUp) {
+            return;
+        }
+
+        self::$childWarmedUp = true;
+
+        $worker = $workerProcessFactory->create($storeId);
+        $worker->start();
+
+        $output = [];
+        while ($worker->isRunning()) {
+            $output = [...$output, ...$worker->readLines()];
+            usleep(100000);
+        }
+        $output = [...$output, ...$worker->readLines()];
+
+        $exitCode = $worker->getEffectiveExitCode();
+        if ($exitCode !== 0) {
+            throw new RuntimeException(
+                'Warmup worker failed with exit code ' . $exitCode . ': ' . implode("\n", $output)
+            );
+        }
     }
 }

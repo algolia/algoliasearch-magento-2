@@ -148,7 +148,7 @@ abstract class QueueTestCase extends TestCase
         $storeId = array_key_exists('store_id', $overrides) ? $overrides['store_id'] : 1;
 
         $row = array_merge([
-            'created' => '2017-09-01 12:00:00',
+            'created' => date('Y-m-d H:i:s'),
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
             'method' => 'buildIndexList',

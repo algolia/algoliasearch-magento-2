@@ -31,7 +31,7 @@ class WorkerProcessPoolTest extends QueueTestCase
     {
         parent::setUp();
 
-        $this->configureChildConfig();
+        $this->setupChildConfig();
 
         $this->storeId = (int) $this->storeRepository->get('default')->getId();
         $this->workerProcessFactory = $this->objectManager->create(SandboxWorkerProcessFactory::class);
@@ -41,6 +41,9 @@ class WorkerProcessPoolTest extends QueueTestCase
      * Smoke test for the harness itself: a real spawned worker boots the sandbox, reads the
      * config written to core_config_data, drains a queue row and logs the run under the
      * forwarded store and run ID.
+     *
+     * This ensures that this suite is executing against the integration test database and
+     * not the database for a real Magento installation.
      */
     public function testPoolRunsSpawnedWorkerAgainstSandbox(): void
     {
@@ -102,6 +105,8 @@ class WorkerProcessPoolTest extends QueueTestCase
     /**
      * Boots one child to completion before the pool cases, populating the sandbox generated
      * code so concurrently spawned workers do not race on cold-start code generation.
+     *
+     * No jobs are actually intended to be processed by this execution.
      */
     private function warmUpChildProcess(): void
     {

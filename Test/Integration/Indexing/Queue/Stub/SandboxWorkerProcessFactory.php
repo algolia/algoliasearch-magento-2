@@ -14,8 +14,9 @@ use Symfony\Component\Process\Process;
  *
  * The child runs through the entry point script, which injects the sandbox MAGE_DIRS into
  * $_SERVER before booting bin/magento. Config is read from the sandbox database, so it must
- * be written there (see QueueTestCase::setConfigForChild()) rather than through CONFIG__ env
- * vars: the sandbox config cache is warm and the placeholder override only applies on a miss.
+ * also be written there.
+ *
+ * @see QueueTestCase::setConfigForChild()
  */
 class SandboxWorkerProcessFactory extends WorkerProcessFactory
 {
@@ -23,6 +24,9 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
 
     protected const int WORKER_TIMEOUT_SECONDS = 120;
 
+    /**
+     * @throws \JsonException
+     */
     public function create(int $storeId, ?string $runId = null): WorkerProcess
     {
         $process = $this->createProcess($this->buildCommand($storeId, $runId));
@@ -38,11 +42,10 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
      * Also used by tests that need one sequential child before exercising the pool.
      *
      * @param string[] $command
+     * @throws \JsonException
      */
     public function createProcess(array $command): Process
     {
-        $command[1] = __DIR__ . '/sandbox_worker_entry.php';
-
         $process = $this->processFactory->create([
             'command' => $command,
             'cwd' => BP,
@@ -56,14 +59,32 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
     }
 
     /**
-     * @return array<string, mixed>
+     * Routes the original worker process command through the test harness script which
+     * sets up the integration sandbox environment prior to execution.
+     *
+     * @return string[]
+     */
+    protected function buildCommand(int $storeId, ?string $runId = null): array
+    {
+        $command = parent::buildCommand($storeId, $runId);
+        $command[1] = __DIR__ . '/sandbox_worker_entry.php'; // boots bin/magento in "sandbox" mode
+
+        return $command;
+    }
+
+    /**
+     * @return array<string, mixed> The params to set up the integration test sandbox environment
+     *
+     * @see \Magento\TestFramework\Application::getCustomDirs
      */
     protected function buildInitParams(): array
     {
         $initParams = TestBootstrap::getInstance()->getAppInitParams();
 
-        // Application::getCustomDirs() intentionally omits ROOT (it passes the root separately),
-        // so InitParamListener would otherwise throw "Magento root directory is not specified."
+        // The test framework Application::getCustomDirs() builds these params but omits ROOT
+        // in the return value. (It is instead passed separately to DirectoryList - check constructor)
+        // We include it explicitly here as well - otherwise InitParamListener would throw
+        // "Magento root directory is not specified."
         $initParams[Bootstrap::INIT_PARAM_FILESYSTEM_DIR_PATHS][DirectoryList::ROOT] = [
             DirectoryList::PATH => BP,
         ];

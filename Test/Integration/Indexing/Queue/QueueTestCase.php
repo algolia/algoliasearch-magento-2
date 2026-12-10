@@ -15,11 +15,11 @@ use Throwable;
 
 abstract class QueueTestCase extends TestCase
 {
-    protected const SECOND_STORE_CODE = 'fixture_second_store';
+    protected const string SECOND_STORE_CODE = 'fixture_second_store';
 
-    protected const CHILD_CONFIG_SCOPE = 'default';
+    protected const string CHILD_CONFIG_SCOPE = 'default';
 
-    protected const CHILD_CONFIG_SCOPE_ID = 0;
+    protected const int CHILD_CONFIG_SCOPE_ID = 0;
 
     /**
      * Config rows written for spawned children, kept static so a leaked row from a failed
@@ -118,7 +118,7 @@ abstract class QueueTestCase extends TestCase
      * Credentials, index prefix and queue activation for spawned children, at default scope so
      * every fixture store inherits them.
      */
-    protected function configureChildConfig(): void
+    protected function setupChildConfig(): void
     {
         $settings = [
             ConfigHelper::APPLICATION_ID => getenv('ALGOLIA_APPLICATION_ID'),

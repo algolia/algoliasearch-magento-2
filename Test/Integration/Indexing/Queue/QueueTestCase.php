@@ -5,7 +5,9 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
+use Algolia\AlgoliaSearch\Model\IndexMover;
 use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
+use Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
 use Magento\Framework\App\Cache\TypeListInterface;
@@ -185,6 +187,29 @@ abstract class QueueTestCase extends TestCase
             'method' => 'saveConfigurationToAlgolia',
             'data' => json_encode([]),
             'data_size' => 1,
+        ]);
+    }
+
+    /**
+     * Seeds the "promotion" job for the temporary-index flow.
+     * (Once indexing finishes, the store's temporary index becomes the production index.)
+     */
+    protected function seedMoveIndexJob(
+        int $storeId,
+        IndexOptionsInterface $tmpIndexOptions,
+        IndexOptionsInterface $productionIndexOptions,
+        int $maxRetries = 3
+    ): void {
+        $this->seedJob([
+            'store_id' => $storeId,
+            'class' => IndexMover::class,
+            'method' => Queue::MOVE_INDEX_METHOD_NAME,
+            'data' => json_encode([
+                'tmpIndexName' => $tmpIndexOptions->getIndexName(),
+                'indexName' => $productionIndexOptions->getIndexName(),
+            ]),
+            'max_retries' => $maxRetries,
+            'is_full_reindex' => 0,
         ]);
     }
 

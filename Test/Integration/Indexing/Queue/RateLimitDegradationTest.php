@@ -2,7 +2,6 @@
 
 namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
-use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
 use Algolia\AlgoliaSearch\Api\SearchClientProviderInterface;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
 use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
@@ -191,25 +190,6 @@ class RateLimitDegradationTest extends QueueTestCase
         $this->queue->runCron(force: true);
 
         return $this->queue;
-    }
-
-    private function seedMoveIndexJob(
-        int $storeId,
-        IndexOptionsInterface $tmpIndexOptions,
-        IndexOptionsInterface $productionIndexOptions,
-        int $maxRetries = 3
-    ): void {
-        $this->seedJob([
-            'store_id' => $storeId,
-            'class' => IndexMover::class,
-            'method' => Queue::MOVE_INDEX_METHOD_NAME,
-            'data' => json_encode([
-                'tmpIndexName' => $tmpIndexOptions->getIndexName(),
-                'indexName' => $productionIndexOptions->getIndexName(),
-            ]),
-            'max_retries' => $maxRetries,
-            'is_full_reindex' => 0,
-        ]);
     }
 
     /**

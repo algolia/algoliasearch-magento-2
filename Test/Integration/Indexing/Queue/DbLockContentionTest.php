@@ -2,9 +2,6 @@
 
 namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
-use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
-use Algolia\AlgoliaSearch\Model\IndexMover;
-use Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcess;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Magento\Framework\App\DeploymentConfig;
@@ -330,23 +327,6 @@ class DbLockContentionTest extends QueueTestCase
         if ($connection->inTransaction()) {
             $connection->rollBack();
         }
-    }
-
-    private function seedMoveIndexJob(
-        int $storeId,
-        IndexOptionsInterface $tmpIndexOptions,
-        IndexOptionsInterface $productionIndexOptions
-    ): void {
-        $this->seedJob([
-            'store_id' => $storeId,
-            'class' => IndexMover::class,
-            'method' => Queue::MOVE_INDEX_METHOD_NAME,
-            'data' => json_encode([
-                'tmpIndexName' => $tmpIndexOptions->getIndexName(),
-                'indexName' => $productionIndexOptions->getIndexName(),
-            ]),
-            'is_full_reindex' => 0,
-        ]);
     }
 
     // LOCK WAIT TIMEOUT

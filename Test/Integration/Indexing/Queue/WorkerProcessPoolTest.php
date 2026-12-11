@@ -6,6 +6,7 @@ use Algolia\AlgoliaSearch\Model\Queue\Output\ConsoleQueueReporter;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
 use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
+use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\RecordingWorkerProcessPool;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Algolia\AlgoliaSearch\Test\Integration\Support\NamedLock;
 use PHPUnit\Framework\Attributes\Group;
@@ -96,23 +97,43 @@ class WorkerProcessPoolTest extends QueueTestCase
 
     /**
      * Every store's worker drains only its own rows, so two stores pending together are each
-     * drained by their own spawned process.
+     * drained by their own spawned process. The second worker must be started before the
+     * first one exits, which is what makes the run concurrent rather than sequential.
      */
     public function testParallelWorkersDrainTheirOwnStores(): void
     {
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
+        $pool = $this->createLifecycleRecordingPool();
+
         [$exitCodes, $output] = $this->runPool(
             [$this->storeId, $this->secondStoreId],
             2,
-            'parallel-' . uniqid()
+            'parallel-' . uniqid(),
+            $pool
         );
 
         $this->assertSame(0, $exitCodes[$this->storeId] ?? null, 'The first store worker must succeed. ' . $output);
         $this->assertSame(0, $exitCodes[$this->secondStoreId] ?? null, 'The second store worker must succeed. ' . $output);
         $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The first store must drain.');
         $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The second store must drain.');
+
+        $this->assertArrayHasKey(
+            $this->storeId,
+            $pool->endedAt,
+            'The first worker exit was never observed. ' . $output
+        );
+        $this->assertArrayHasKey(
+            $this->secondStoreId,
+            $pool->startedAt,
+            'The second worker was never started. ' . $output
+        );
+        $this->assertLessThan(
+            $pool->endedAt[$this->storeId],
+            $pool->startedAt[$this->secondStoreId],
+            'The second worker must start before the first one exits: the pool ran the workers sequentially.'
+        );
     }
 
     /**
@@ -318,9 +339,13 @@ class WorkerProcessPoolTest extends QueueTestCase
      *
      * @return array{0: array<int, int>, 1: string}
      */
-    private function runPool(array $storeIds, int $maxProcesses, ?string $runId = null): array
-    {
-        $pool = $this->objectManager->create(WorkerProcessPool::class, [
+    private function runPool(
+        array $storeIds,
+        int $maxProcesses,
+        ?string $runId = null,
+        ?WorkerProcessPool $pool = null
+    ): array {
+        $pool ??= $this->objectManager->create(WorkerProcessPool::class, [
             'workerProcessFactory' => $this->workerProcessFactory,
         ]);
 
@@ -330,6 +355,13 @@ class WorkerProcessPoolTest extends QueueTestCase
         $exitCodes = $pool->run($storeIds, $maxProcesses, $reporter, $runId);
 
         return [$exitCodes, $output->fetch()];
+    }
+
+    private function createLifecycleRecordingPool(): RecordingWorkerProcessPool
+    {
+        return $this->objectManager->create(RecordingWorkerProcessPool::class, [
+            'workerProcessFactory' => $this->workerProcessFactory,
+        ]);
     }
 
     // PREFIX INSPECTION

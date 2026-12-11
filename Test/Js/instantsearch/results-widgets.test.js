@@ -79,6 +79,25 @@ describe('instantsearch › results widgets', () => {
             expect(component.getSortByWidget().items).toEqual([{ label: 'Price', value: 'idx_price_asc' }]);
         });
 
+        test('getSortByWidget exposes the composition sortings as strategies when Smart Groups is enabled', () => {
+            setConfig({
+                sortingIndices: [{ name: 'idx_price_asc', label: 'Price' }],
+                smartGroups: {
+                    enabled: true,
+                    compositionId: 'comp1___idx',
+                    sortings: [
+                        { label: 'Relevance', strategy: '' },
+                        { label: 'Price asc', strategy: 'price_asc' },
+                    ],
+                },
+            });
+
+            expect(component.getSortByWidget().items).toEqual([
+                { label: 'Relevance', strategy: '' },
+                { label: 'Price asc', strategy: 'Price asc' },
+            ]);
+        });
+
         test('getStatsWidget text computes the displayed range and delegates to the template processor', () => {
             const templateProcessor = { process: vi.fn(() => 'rendered') };
 

@@ -4,11 +4,8 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
 use Algolia\AlgoliaSearch\Model\Queue\Output\ConsoleQueueReporter;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
-use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
-use Magento\Framework\App\DeploymentConfig;
-use Magento\Framework\DB\ExpressionConverter;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -28,8 +25,6 @@ class WorkerProcessPoolTest extends QueueTestCase
 
     private StoreNameFetcher $storeNameFetcher;
 
-    private DeploymentConfig $deploymentConfig;
-
     private int $storeId;
 
     private int $secondStoreId;
@@ -46,7 +41,6 @@ class WorkerProcessPoolTest extends QueueTestCase
         $this->secondStoreId = (int) $this->storeRepository->get(self::SECOND_STORE_CODE)->getId();
         $this->workerProcessFactory = $this->objectManager->create(SandboxWorkerProcessFactory::class);
         $this->storeNameFetcher = $this->objectManager->get(StoreNameFetcher::class);
-        $this->deploymentConfig = $this->objectManager->get(DeploymentConfig::class);
 
         $this->warmUpChildProcess($this->workerProcessFactory, $this->storeId);
     }
@@ -148,7 +142,7 @@ class WorkerProcessPoolTest extends QueueTestCase
     {
         $this->seedSuccessJob($this->secondStoreId);
 
-        $lockName = $this->acquireStoreLock($this->secondStoreId);
+        $lock = StoreLock::acquire($this->secondStoreId);
 
         try {
             $heldRunId = 'held-' . uniqid();
@@ -168,7 +162,7 @@ class WorkerProcessPoolTest extends QueueTestCase
             $this->assertSame(0, (int) $row['retries'], 'A skipped store job must not be retried.');
             $this->assertCount(0, $this->fetchLogRowsForRun($heldRunId), 'A skipped store must not log a run.');
         } finally {
-            $this->releaseStoreLock($lockName);
+            $lock->release();
         }
 
         $releasedRunId = 'released-' . uniqid();
@@ -382,35 +376,5 @@ class WorkerProcessPoolTest extends QueueTestCase
         }
 
         return $found;
-    }
-
-    // DB LOCKING
-
-    /**
-     * Holds the worker's store lock from this process.
-     *
-     * The integration framework replaces LockManagerInterface with a no-op DummyLocker, so the
-     * lock is taken directly on this process's DB connection, using the same name the child's
-     * Database lock backend builds.
-     */
-    private function acquireStoreLock(int $storeId): string
-    {
-        $databaseName = (string) $this->deploymentConfig->get('db/connection/default/dbname');
-        $prefix = $databaseName !== '' ? $databaseName . '|' : '';
-        $lockName = ExpressionConverter::shortenEntityName(
-            $prefix . QueueWorker::STORE_LOCK_NAME_PREFIX . $storeId,
-            $prefix
-        );
-
-        $acquired = (bool) $this->connection->query('SELECT GET_LOCK(?, 0)', [$lockName])->fetchColumn();
-
-        $this->assertTrue($acquired, 'The test process must acquire the store lock before spawning the worker.');
-
-        return $lockName;
-    }
-
-    private function releaseStoreLock(string $lockName): void
-    {
-        $this->connection->query('SELECT RELEASE_LOCK(?)', [$lockName]);
     }
 }

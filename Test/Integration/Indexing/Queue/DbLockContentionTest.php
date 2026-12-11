@@ -4,9 +4,9 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcess;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
-use Magento\Framework\App\DeploymentConfig;
-use PDO;
-use PDOException;
+use Algolia\AlgoliaSearch\Test\Integration\Support\DbLockWaitTimeout;
+use Algolia\AlgoliaSearch\Test\Integration\Support\DbRowLock;
+use Algolia\AlgoliaSearch\Test\Integration\Support\NamedLock;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
@@ -14,15 +14,16 @@ use PHPUnit\Framework\Attributes\Group;
  * contended resource: a worker must wait out another session's row lock, and must fail
  * without mutating its job when the wait exceeds innodb_lock_wait_timeout.
  *
- * A row lock is an InnoDB transaction lock, not a named lock: it is held on a second raw PDO
- * connection opened from the sandbox deployment config. That keeps the open transaction off
- * the test process's own DB connection and models another storage client contending for the
- * row.
+ * A row lock is an InnoDB transaction lock, not a named lock: DbRowLock holds it on a *second*
+ * raw PDO connection opened from the sandbox deployment config. That keeps the open
+ * transaction off the test process's own DB connection and models another storage client
+ * contending for the same row.
  *
  * LockManagerInterface plays no part on either side of this use case - it is the named advisory-lock
  * backend (GET_LOCK) the worker uses for its store lock
  *
- * @see WorkerProcessPoolTest
+ * @see DbRowLock to see how the second connection is initiated
+ * @see NamedLock for an example of the LockManagerInterface used in this test suite
  *
  * @magentoDataFixture Algolia_AlgoliaSearch::Test/Integration/_files/second_website_with_two_stores_and_products.php
  *
@@ -41,8 +42,6 @@ class DbLockContentionTest extends QueueTestCase
 
     private SandboxWorkerProcessFactory $workerProcessFactory;
 
-    private DeploymentConfig $deploymentConfig;
-
     private int $storeId;
 
     protected function setUp(): void
@@ -55,7 +54,6 @@ class DbLockContentionTest extends QueueTestCase
 
         $this->storeId = (int) $this->storeRepository->get('default')->getId();
         $this->workerProcessFactory = $this->objectManager->create(SandboxWorkerProcessFactory::class);
-        $this->deploymentConfig = $this->objectManager->get(DeploymentConfig::class);
 
         $this->warmUpChildProcess($this->workerProcessFactory, $this->storeId);
     }
@@ -79,12 +77,10 @@ class DbLockContentionTest extends QueueTestCase
         [$tmpIndexOptions, $productionIndexOptions, $markerId] = $this->seedTmpMarker($this->storeId);
         $this->seedMoveIndexJob($this->storeId, $tmpIndexOptions, $productionIndexOptions);
 
-        $lockConnection = $this->openLockConnection();
+        $lock = DbRowLock::hold('algoliasearch_queue', 'job_id', $this->firstJobId());
         $worker = null;
 
         try {
-            $this->holdRowLock($lockConnection);
-
             $worker = $this->startWorker($this->storeId);
             $output = $this->waitForWorkerToBlockOnRowLock($worker);
 
@@ -94,7 +90,7 @@ class DbLockContentionTest extends QueueTestCase
             $this->assertNull($row['pid'], 'The worker must not claim a row it cannot lock. ' . $output);
             $this->assertNull($row['locked_at'], 'The worker must not stamp a row it cannot lock. ' . $output);
 
-            $lockConnection->commit();
+            $lock->release();
 
             $output = $this->appendOutput($output, $this->waitForWorkerToExit($worker));
 
@@ -114,7 +110,7 @@ class DbLockContentionTest extends QueueTestCase
                 'The moveIndex job must promote the marker once the row lock is released.'
             );
         } finally {
-            $this->releaseRowLock($lockConnection);
+            $lock->release();
             $this->awaitWorkerTermination($worker, self::LOCK_ACQUIRE_DEADLINE_SECONDS);
         }
     }
@@ -128,28 +124,24 @@ class DbLockContentionTest extends QueueTestCase
     {
         $this->seedSuccessJob($this->storeId);
 
-        $lockConnection = $this->openLockConnection();
+        $lock = DbRowLock::hold('algoliasearch_queue', 'job_id', $this->firstJobId());
         $worker = null;
         $retryWorker = null;
-        $originalTimeout = null;
-        $timeoutApplied = false;
 
         try {
-            [$originalTimeout, $effectiveTimeout] = $this->applyLockWaitTimeout(
-                $lockConnection,
-                self::LOCK_WAIT_TIMEOUT_SECONDS
+            $output = DbLockWaitTimeout::run(
+                $lock->getConnection(),
+                self::LOCK_WAIT_TIMEOUT_SECONDS,
+                function (int $effectiveTimeout) use (&$worker): string {
+                    $worker = $this->startWorker($this->storeId);
+                    $output = $this->waitForWorkerToBlockOnRowLock($worker);
+
+                    return $this->appendOutput($output, $this->waitForWorkerToExit(
+                        $worker,
+                        min(self::WORKER_EXIT_DEADLINE_SECONDS, $effectiveTimeout + 60)
+                    ));
+                }
             );
-            $timeoutApplied = $effectiveTimeout !== $originalTimeout;
-
-            $this->holdRowLock($lockConnection);
-
-            $worker = $this->startWorker($this->storeId);
-            $output = $this->waitForWorkerToBlockOnRowLock($worker);
-
-            $output = $this->appendOutput($output, $this->waitForWorkerToExit(
-                $worker,
-                min(self::WORKER_EXIT_DEADLINE_SECONDS, $effectiveTimeout + 60)
-            ));
 
             $this->assertSame(
                 1,
@@ -166,7 +158,7 @@ class DbLockContentionTest extends QueueTestCase
             $this->assertSame(0, (int) $row['retries'], 'A lock wait timeout is not a job failure.');
             $this->assertSame('', $row['error_log'], 'A lock wait timeout must not record a job error.');
 
-            $lockConnection->commit();
+            $lock->release();
 
             $retryWorker = $this->startWorker($this->storeId);
             $retryOutput = $this->waitForWorkerToExit($retryWorker);
@@ -178,12 +170,7 @@ class DbLockContentionTest extends QueueTestCase
             );
             $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The released job must drain.');
         } finally {
-            $this->releaseRowLock($lockConnection);
-
-            if ($timeoutApplied && $originalTimeout !== null) {
-                $this->restoreLockWaitTimeout($lockConnection, $originalTimeout);
-            }
-
+            $lock->release();
             $this->awaitWorkerTermination($worker, self::LOCK_ACQUIRE_DEADLINE_SECONDS);
             $this->awaitWorkerTermination($retryWorker, self::LOCK_ACQUIRE_DEADLINE_SECONDS);
         }
@@ -284,30 +271,11 @@ class DbLockContentionTest extends QueueTestCase
         );
     }
 
-    // ROW LOCKING
-
     /**
-     * Opens the second connection from the sandbox deployment config, so it targets the
-     * exact database the spawned children use.
+     * The seeded queue row to contend for. Must be read before the lock is held from another
+     * session.
      */
-    private function openLockConnection(): PDO
-    {
-        /** @var array{host: string, dbname: string, username: string, password: string, port?: string|int} $config */
-        $config = (array) $this->deploymentConfig->get('db/connection/default');
-        $port = (int) ($config['port'] ?? 3306);
-
-        return new PDO(
-            sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $port, $config['dbname']),
-            $config['username'],
-            $config['password'],
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-        );
-    }
-
-    /**
-     * Starts a transaction and locks the single seeded queue row until the transaction ends.
-     */
-    private function holdRowLock(PDO $connection): void
+    private function firstJobId(): int
     {
         $jobId = (int) $this->connection->fetchOne(
             'SELECT job_id FROM algoliasearch_queue ORDER BY job_id LIMIT 1'
@@ -315,46 +283,6 @@ class DbLockContentionTest extends QueueTestCase
 
         $this->assertGreaterThan(0, $jobId, 'A queue row must be seeded before its lock can be held.');
 
-        $connection->beginTransaction();
-
-        $statement = $connection->prepare('SELECT job_id FROM algoliasearch_queue WHERE job_id = ? FOR UPDATE');
-        $statement->execute([$jobId]);
-        $statement->fetchAll();
-    }
-
-    private function releaseRowLock(PDO $connection): void
-    {
-        if ($connection->inTransaction()) {
-            $connection->rollBack();
-        }
-    }
-
-    // LOCK WAIT TIMEOUT
-
-    /**
-     * Lowers the server-wide lock wait timeout so the failure case runs in seconds. The new
-     * value only reaches the worker because it opens its connection after this call.
-     *
-     * Without the privilege to change it the test falls back to the server's real timeout,
-     * which makes the case slow rather than skipped.
-     *
-     * @return array{0: int, 1: int} original and effective timeouts in seconds
-     */
-    private function applyLockWaitTimeout(PDO $connection, int $seconds): array
-    {
-        $original = (int) $connection->query('SELECT @@GLOBAL.innodb_lock_wait_timeout')->fetchColumn();
-
-        try {
-            $connection->exec('SET GLOBAL innodb_lock_wait_timeout = ' . $seconds);
-        } catch (PDOException) {
-            return [$original, $original];
-        }
-
-        return [$original, $seconds];
-    }
-
-    private function restoreLockWaitTimeout(PDO $connection, int $seconds): void
-    {
-        $connection->exec('SET GLOBAL innodb_lock_wait_timeout = ' . $seconds);
+        return $jobId;
     }
 }

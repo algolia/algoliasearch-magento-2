@@ -76,7 +76,7 @@ class DbLockContentionTest extends QueueTestCase
     private function skipWithoutLockWaitVisibility(): void
     {
         try {
-            $this->connection->fetchOne('SELECT COUNT(*) FROM information_schema.INNODB_LOCK_WAITS');
+            $this->fetchLockWaitsForConnection(0); // Probe w/ a nonexistent ID
         } catch (Zend_Db_Statement_Exception $e) {
             if (!str_contains($e->getMessage(), 'PROCESS privilege')) {
                 throw $e;
@@ -244,7 +244,7 @@ class DbLockContentionTest extends QueueTestCase
                 );
             }
 
-            if ($this->countLockWaitsOnSeededRow($lock) > 0) {
+            if ($this->fetchLockWaitsForConnection($lock->getConnectionId()) > 0) {
                 return implode("\n", $lines);
             }
 
@@ -296,11 +296,11 @@ class DbLockContentionTest extends QueueTestCase
     }
 
     /**
-     * Transactions waiting on a lock held by the seeded row-lock session. Matching the
-     * blocking transaction to the lock's connection keeps an unrelated lock wait elsewhere
+     * Fetch transactions waiting on a lock held by the transaction on a connection ID. Matching
+     * the blocking transaction to the lock's connection keeps an unrelated lock wait elsewhere
      * on the server from satisfying the assertion.
      */
-    private function countLockWaitsOnSeededRow(DbRowLock $lock): int
+    private function fetchLockWaitsForConnection(int $connectionId): int
     {
         return (int) $this->connection->fetchOne(
             'SELECT COUNT(*)'
@@ -308,7 +308,7 @@ class DbLockContentionTest extends QueueTestCase
             . ' JOIN information_schema.INNODB_TRX AS holder'
             . ' ON holder.trx_id = lock_waits.blocking_trx_id'
             . ' WHERE holder.trx_mysql_thread_id = ?',
-            [$lock->getConnectionId()]
+            [$connectionId]
         );
     }
 

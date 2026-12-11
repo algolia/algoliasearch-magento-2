@@ -7,7 +7,9 @@ use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProc
 use Algolia\AlgoliaSearch\Test\Integration\Support\DbLockWaitTimeout;
 use Algolia\AlgoliaSearch\Test\Integration\Support\DbRowLock;
 use Algolia\AlgoliaSearch\Test\Integration\Support\NamedLock;
+use Magento\Framework\Exception\NoSuchEntityException;
 use PHPUnit\Framework\Attributes\Group;
+use Zend_Db_Statement_Exception;
 
 /**
  * Proves how spawned workers behave when the database, rather than the store lock, is the
@@ -44,9 +46,15 @@ class DbLockContentionTest extends QueueTestCase
 
     private int $storeId;
 
+    /**
+     * @throws NoSuchEntityException
+     * @throws Zend_Db_Statement_Exception
+     */
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->skipWithoutLockWaitVisibility();
 
         $this->clearArchive();
 
@@ -56,6 +64,29 @@ class DbLockContentionTest extends QueueTestCase
         $this->workerProcessFactory = $this->objectManager->create(SandboxWorkerProcessFactory::class);
 
         $this->warmUpChildProcess($this->workerProcessFactory, $this->storeId);
+    }
+
+    /**
+     * In order to prove blocking we need to be able to read the InnoDB lock-wait catalog, which
+     * the server only exposes to sessions with the PROCESS privilege. Skip if running under a
+     * database user that lacks it rather than reporting a privilege error as a test failure.
+     *
+     * (Only the privilege error is absorbed; any other SQL error still fails the test.)
+     */
+    private function skipWithoutLockWaitVisibility(): void
+    {
+        try {
+            $this->connection->fetchOne('SELECT COUNT(*) FROM information_schema.INNODB_LOCK_WAITS');
+        } catch (Zend_Db_Statement_Exception $e) {
+            if (!str_contains($e->getMessage(), 'PROCESS privilege')) {
+                throw $e;
+            }
+
+            $this->markTestSkipped(
+                'The InnoDB lock-wait catalog requires the PROCESS privilege, which the integration'
+                . ' test database user lacks: ' . $e->getMessage()
+            );
+        }
     }
 
     protected function tearDown(): void

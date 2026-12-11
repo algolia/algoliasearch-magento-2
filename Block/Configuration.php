@@ -545,9 +545,13 @@ class Configuration extends Algolia implements CollectionDataSourceInterface
 
     protected function getCompositionSortings(): array
     {
+        if (!$this->isSmartGroupsEnabled()) {
+            return [];
+        }
+
         $composition = $this->compositionsFetcher->fetchCompositionById($this->getCompositionId());
 
-        if (!isset($composition['sortingStrategy']) && count($composition['sortingStrategy']) === 0) {
+        if (!isset($composition['sortingStrategy']) || count($composition['sortingStrategy']) === 0) {
             return [];
         }
 

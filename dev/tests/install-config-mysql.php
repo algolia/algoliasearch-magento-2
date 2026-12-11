@@ -7,11 +7,10 @@ return [
     'db-name' => 'magento_integration_tests',
     'db-prefix' => '',
     'backend-frontname' => 'backend',
-    // An algolia backend search is avaialble, but it is not an installer-selectable 
-    // engine. This is because Magento\Setup\Model\SearchConfigOptionsList hardcodes 
-    // `elasticsearch8/opensearch`. The adapter registers at runtime instead.
-    // So install with OpenSearch first, so that the adapter test suite can select 
-    // Algolia via @magentoConfigFixture (default/catalog/search/engine algolia).
+    // Algolia is available as a backend search engine, but it is not an installer-selectable
+    // engine: Magento\Setup\Model\SearchConfigOptionsList hardcodes `elasticsearch8/opensearch`.
+    // The adapter registers it at runtime instead. Install with OpenSearch first; the adapter
+    // test suite then selects Algolia via @magentoConfigFixture (default/catalog/search/engine algolia).
     // See https://github.com/algolia/algoliasearch-adapter-magento-2 for details.
     'search-engine' => 'opensearch',
     'opensearch-host' => 'localhost',

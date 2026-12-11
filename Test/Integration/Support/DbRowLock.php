@@ -67,6 +67,16 @@ final class DbRowLock
         return $this->connection;
     }
 
+    /**
+     * The server-side connection ID, which is also the session's thread ID in
+     * information_schema.INNODB_TRX. Callers use it to attribute a lock wait to this session
+     * rather than to any other lock on the server.
+     */
+    public function getConnectionId(): int
+    {
+        return (int) $this->connection->query('SELECT CONNECTION_ID()')->fetchColumn();
+    }
+
     public function release(): void
     {
         if ($this->released) {

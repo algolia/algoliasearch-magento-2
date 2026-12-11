@@ -82,7 +82,7 @@ class DbLockContentionTest extends QueueTestCase
 
         try {
             $worker = $this->startWorker($this->storeId);
-            $output = $this->waitForWorkerToBlockOnRowLock($worker);
+            $output = $this->waitForWorkerToBlockOnRowLock($worker, $lock);
 
             $row = $this->fetchJobRow($this->storeId);
 
@@ -132,9 +132,9 @@ class DbLockContentionTest extends QueueTestCase
             $output = DbLockWaitTimeout::run(
                 $lock->getConnection(),
                 self::LOCK_WAIT_TIMEOUT_SECONDS,
-                function (int $effectiveTimeout) use (&$worker): string {
+                function (int $effectiveTimeout) use (&$worker, $lock): string {
                     $worker = $this->startWorker($this->storeId);
-                    $output = $this->waitForWorkerToBlockOnRowLock($worker);
+                    $output = $this->waitForWorkerToBlockOnRowLock($worker, $lock);
 
                     return $this->appendOutput($output, $this->waitForWorkerToExit(
                         $worker,
@@ -195,10 +195,10 @@ class DbLockContentionTest extends QueueTestCase
     }
 
     /**
-     * Polls until the server reports a transaction waiting on a lock, proving the worker
-     * reached its claim query, and fails if the worker exits before that happens.
+     * Polls until a transaction is waiting on the lock held by the seeded row-lock session,
+     * proving the worker reached its claim query, and fails if the worker exits before that.
      */
-    private function waitForWorkerToBlockOnRowLock(WorkerProcess $worker): string
+    private function waitForWorkerToBlockOnRowLock(WorkerProcess $worker, DbRowLock $lock): string
     {
         $lines = [];
         $deadline = microtime(true) + self::LOCK_ACQUIRE_DEADLINE_SECONDS;
@@ -213,7 +213,7 @@ class DbLockContentionTest extends QueueTestCase
                 );
             }
 
-            if ($this->countLockWaitTransactions() > 0) {
+            if ($this->countLockWaitsOnSeededRow($lock) > 0) {
                 return implode("\n", $lines);
             }
 
@@ -264,10 +264,20 @@ class DbLockContentionTest extends QueueTestCase
         }
     }
 
-    private function countLockWaitTransactions(): int
+    /**
+     * Transactions waiting on a lock held by the seeded row-lock session. Matching the
+     * blocking transaction to the lock's connection keeps an unrelated lock wait elsewhere
+     * on the server from satisfying the assertion.
+     */
+    private function countLockWaitsOnSeededRow(DbRowLock $lock): int
     {
         return (int) $this->connection->fetchOne(
-            "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'"
+            'SELECT COUNT(*)'
+            . ' FROM information_schema.INNODB_LOCK_WAITS AS lock_waits'
+            . ' JOIN information_schema.INNODB_TRX AS holder'
+            . ' ON holder.trx_id = lock_waits.blocking_trx_id'
+            . ' WHERE holder.trx_mysql_thread_id = ?',
+            [$lock->getConnectionId()]
         );
     }
 

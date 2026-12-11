@@ -29,6 +29,13 @@ class CompositionsFetcher
         return $compositions;
     }
 
+    public function fetchCompositionById(string $compositionId, ?int $storeId = null): array
+    {
+        $client = $this->compositionClientProvider->getClient($storeId);
+
+        return $client->getComposition($compositionId);
+    }
+
     protected function filterByStoreId(array &$compositions, ?int $storeId = null): void
     {
         if ($storeId === null || $compositions['nbHits'] === 0) {

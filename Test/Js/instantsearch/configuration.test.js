@@ -77,6 +77,23 @@ describe('instantsearch › configuration', () => {
             ]);
         });
 
+        test('prepareSortingIndices also puts the relevance strategy first for Smart Groups', () => {
+            setConfig({
+                smartGroups: {
+                    enabled: true,
+                    compositionId: 'comp1___idx',
+                    sortings: [{ label: 'Price', strategy: 'price_asc' }],
+                },
+            });
+
+            component.prepareSortingIndices();
+
+            expect(algoliaConfig.smartGroups.sortings).toEqual([
+                { strategy: '', label: 'Relevance' },
+                { label: 'Price', strategy: 'price_asc' },
+            ]);
+        });
+
         test('getTemplateContentsFromDOM returns the template markup', () => {
             document.body.innerHTML = '<script type="text/template" id="tpl"><b>{{name}}</b></script>';
 

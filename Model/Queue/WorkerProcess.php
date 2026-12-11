@@ -5,6 +5,7 @@ namespace Algolia\AlgoliaSearch\Model\Queue;
 use Algolia\AlgoliaSearch\Model\Queue\Output\WorkerLineBuffer;
 use Algolia\AlgoliaSearch\Model\Queue\Output\WorkerLineBufferFactory;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 /**
@@ -20,6 +21,8 @@ class WorkerProcess
     protected WorkerLineBuffer $stderrBuffer;
 
     protected ?string $label = null;
+
+    protected bool $timedOut = false;
 
     public function __construct(
         protected readonly int                     $storeId,
@@ -41,8 +44,21 @@ class WorkerProcess
         $this->process->start();
     }
 
+    /**
+     * Symfony only checks the process timeout from its blocking calls, none of which the pool
+     * uses. Enforcing it here keeps a hung worker from stalling the poll loop; checkTimeout()
+     * kills the process before throwing, so it is reported as terminated like any other worker.
+     */
     public function isRunning(): bool
     {
+        try {
+            $this->process->checkTimeout();
+        } catch (ProcessTimedOutException) {
+            $this->timedOut = true;
+
+            return false;
+        }
+
         return $this->process->isRunning();
     }
 
@@ -53,11 +69,12 @@ class WorkerProcess
 
     /**
      * A null exit code means the worker was killed or never finished on its own:
-     * recorded as a failure rather than silently treated as success.
+     * recorded as a failure rather than silently treated as success. A timed-out worker
+     * is always a failure, whatever exit code its termination produced.
      */
     public function getEffectiveExitCode(): int
     {
-        return $this->process->getExitCode() ?? 1;
+        return $this->timedOut ? 1 : ($this->process->getExitCode() ?? 1);
     }
 
     /**
@@ -75,7 +92,7 @@ class WorkerProcess
             ...$this->stderrBuffer->push($this->process->getIncrementalErrorOutput()),
         ]);
 
-        if (!$this->process->isRunning()) {
+        if (!$this->isRunning()) {
             foreach ([$this->stdoutBuffer, $this->stderrBuffer] as $buffer) {
                 // Pick up any unfinished incremental output before flushing the tail
                 $lines = [

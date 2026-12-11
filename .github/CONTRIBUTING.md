@@ -10,15 +10,16 @@ The development team will review all issues and contributions submitted by the c
 
 # Contribution requirements
 
-1. Contributions must pass [Continous Integration checks](#continuous-integration-checks).
+1. Contributions must pass [Continuous Integration checks](#continuous-integration-checks).
 2. Pull requests (PRs) have to be accompanied by a meaningful description of their purpose. Comprehensive descriptions increase the chances of a pull request to be merged quickly and without additional clarification requests.
 3. Commits must be accompanied by meaningful commit messages.
 4. PRs which include bug fixing, must be accompanied with step-by-step description of how to reproduce the bug.
 5. PRs which include new logic or new features must be submitted along with:
-	* Integration test coverage
+	* Test coverage (unit tests, and integration tests where the change affects search, indexing, or configuration)
 	* Proposed [documentation](https://www.algolia.com/doc/integration/magento-2/getting-started/quick-start/) update
-6. All automated tests are passed successfully:
-	* CircleCI Magento 2.4 unit tests
+6. All tests pass successfully:
+	* Unit tests in the CircleCI matrix defined in `.circleci/config.yml`
+	* Integration tests when run locally (the integration workflow is being restored and is not currently enforced in CI)
 
 > **Note:** Automated PHPCS and PHP compatibility checks are planned to be re-enabled in CI. Until then, run them locally before submitting a PR. See [Static analysis](#static-analysis) and [Quality Tools](#quality-tools).
 
@@ -31,40 +32,53 @@ If you are a new GitHub user, we recommend that you create your own [free github
 	* Write tests
 3. Commit your work:
 	* Write a [good commit message](http://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)
-3. When you are ready, send us a pull request
+4. When you are ready, send us a pull request
 	* Follow [Create a pull request instructions](https://help.github.com/articles/about-pull-requests/)
 	* Allow [edits from maintainers](https://blog.github.com/2016-09-07-improving-collaboration-with-forks/)
-4. Once your contribution is received, the development team will review the contribution and collaborate with you as needed to improve the quality of the contribution.
+5. Once your contribution is received, the development team will review the contribution and collaborate with you as needed to improve the quality of the contribution.
 
 # Continuous Integration checks
 
-Automated continous integration checks are run on [CircleCI](../.circleci/config.yml).
+Automated continuous integration checks are run on [CircleCI](../.circleci/config.yml). CI is triggered on branches matching `^(feat|fix|chore)/MAGE.*`; pull requests opened from forks will not start a build.
+
+## Unit tests
+
+Unit tests are run with PHPUnit from your Magento root directory. They do not require a database or Algolia credentials.
+
+```bash
+$ cd [[magento_root_dir]]
+$ vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist vendor/algolia/algoliasearch-magento-2/Test/Unit
+```
+
+If `dev/tests/unit/phpunit.xml` exists, use it instead of the `.dist` file.
 
 ## Integration tests
 
-Integration tests are run via [PHPUnit](https://phpunit.de/) and the extension follows [Magento 2 framework](https://devdocs.magento.com/guides/v2.2/test/integration/integration_test_execution.html) to run integration tests. 
+Integration tests are run via [PHPUnit](https://phpunit.de/) and follow the [Magento integration test framework](https://developer.adobe.com/commerce/testing/guide/integration/).
 
 ### Setup
 
-1. Copy test's database config to Magento integration tests directory
+1. Copy the extension's test config template to the Magento integration tests directory:
 	```bash
 	cp [[extension_root_dir]]/dev/tests/install-config-mysql.php [[magento_root_dir]]/dev/tests/integration/etc/install-config-mysql.php
 	```
-2. Fill the correct DB credentials to the newly created config file
-3. The tests use Algolia credentials from ENV variables: 
+2. Tailor the copied file to your development environment. The template is intentionally neutral about container tooling and service names, so update the database host, credentials, search engine host, and ports to match your setup. The search engine used at install time must be one Magento supports, such as `opensearch`; If using the [Algolia backend search adapter](https://github.com/algolia/algoliasearch-adapter-magento-2), it is selected at runtime by the tests, not during installation.
+
+3. The tests read Algolia credentials from environment variables:
 	* `ALGOLIA_APPLICATION_ID` (mandatory)
-	* `ALGOLIA_SEARCH_API_KEY` (mandatory)
+	* `ALGOLIA_SEARCH_KEY` (mandatory)
 	* `ALGOLIA_API_KEY` (mandatory)
-	* `INDEX_PREFIX` (optional, defaults to "magento20tests_")
-	* The variable can be set either:
+	* `INDEX_PREFIX` (optional, defaults to `magento2_<timestamp>_circleci_`)
+	* `ALGOLIA_APPLICATION_ID_ALT`, `ALGOLIA_SEARCH_KEY_ALT`, and `ALGOLIA_API_KEY_ALT` (optional, for multi-store fixtures; each falls back to the corresponding primary value when unset)
+	* Variables can be set either:
 		* Globally by exporting them (`$ export ALGOLIA_APPLICATION_ID=FOO`, repeat for each var)
-		* Manually when running the tests (`$ ALGOLIA_APPLICATION_ID=FOO ...other vars... testsRunningCommand`)
+		* Manually for a single run (`$ ALGOLIA_APPLICATION_ID=FOO ...other vars... testsRunningCommand`)
 
 ### Run
 
 ```bash
 $ cd [[magento_root_dir]]/dev/tests/integration
-$ ../../../vendor/bin/phpunit ../../../vendor/algolia/algoliasearch-magento-2/Test
+$ ../../../vendor/bin/phpunit ../../../vendor/algolia/algoliasearch-magento-2/Test/Integration
 ```
 
 ## Coding Style
@@ -73,7 +87,7 @@ To check the coding style the extension uses [PHP-CS-Fixer](https://github.com/F
 
 The fixer follows Magento 2 default rules and extra rules defined by the extension's development team. The concrete rules can be found here:
 - Magento's default rules - can be found in the root directory of Magento 2 installation in `.php-cs-fixer.dist.php` file
-- [Extension's rules](https://github.com/algolia/algoliasearch-magento-2/blob/master/.php-cs-fixer.php)
+- [Extension's rules](https://github.com/algolia/algoliasearch-magento-2/blob/main/.php-cs-fixer.php)
 
 Definitions of each rule can be found in [the documentation of PHP-CS-Fixer](https://github.com/FriendsOfPHP/PHP-CS-Fixer#usage). 
 
@@ -134,7 +148,7 @@ It automatically detects common issues including:
 - Use of dangerous functions
 - Use of PHP superglobals
 
-**ERRORs block pull requests from being merged. WARNINGs should be avoided but do not block merges.**
+**ERRORs must be fixed before a pull request is merged. WARNINGs should be avoided but do not block merges. CI does not currently enforce these checks, so run them locally before submitting a PR.**
 
 ### Setup
 
@@ -178,7 +192,7 @@ You can install the tool via composer:
 composer global require algolia/magento2-tools
 ```
 
-Make sure to place Composer's system-wide vendor bin directory in your `$PATH` so the `magento2-tool` executable can be located by your system.
+Make sure to place Composer's system-wide vendor bin directory in your `$PATH` so the `magento2-*` executables can be located by your system.
 
 Finally, you can launch the quality tools with:
 ```bash

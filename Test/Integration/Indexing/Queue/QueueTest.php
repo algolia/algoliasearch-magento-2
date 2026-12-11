@@ -39,8 +39,10 @@ class QueueTest extends QueueTestCase
      * 12-job fixture used by the merging and getJobs tests. Store identity lives in the
      * store_id column; the payload carries only the entity IDs.
      */
-    private function seedMergingFixture(): void
+    private function seedMergingFixture(): string
     {
+        $created = date('Y-m-d H:i:s');
+
         $rows = [
             // [job_id, class, store_id, entityIds, data_size]
             [1, CategoryIndexBuilder::class, 1, ['9', '22'], 2],
@@ -60,12 +62,15 @@ class QueueTest extends QueueTestCase
         foreach ($rows as [$jobId, $class, $storeId, $entityIds, $dataSize]) {
             $this->seedJob([
                 'job_id' => $jobId,
+                'created' => $created,
                 'store_id' => $storeId,
                 'class' => $class,
                 'data' => json_encode(['entityIds' => $entityIds]),
                 'data_size' => $dataSize,
             ]);
         }
+
+        return $created;
     }
 
     private function seedProductJob(int $storeId, string $entityId): void
@@ -360,14 +365,14 @@ class QueueTest extends QueueTestCase
 
     public function testMerging()
     {
-        $this->seedMergingFixture();
+        $created = $this->seedMergingFixture();
 
         $mergedJobs = $this->mergedQueueJobs();
         $this->assertEquals(6, count($mergedJobs));
 
         $expectedCategoryJob = [
             'job_id' => '1',
-            'created' => '2017-09-01 12:00:00',
+            'created' => $created,
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
             'method' => 'buildIndexList',
@@ -396,7 +401,7 @@ class QueueTest extends QueueTestCase
 
         $expectedProductJob = [
             'job_id' => '4',
-            'created' => '2017-09-01 12:00:00',
+            'created' => $created,
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Product\IndexBuilder::class,
             'method' => 'buildIndexList',

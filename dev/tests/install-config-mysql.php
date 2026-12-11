@@ -1,23 +1,24 @@
 <?php
 
 return [
-    'db-host' => '127.0.0.1',
-    'db-user' => 'magento2',
-    'db-password' => 'P4ssw0rd',
-    'db-name' => 'magento2',
+    'db-host' => 'localhost',
+    'db-user' => 'root',
+    'db-password' => '123123q',
+    'db-name' => 'magento_integration_tests',
     'db-prefix' => '',
     'backend-frontname' => 'backend',
+    // Algolia is available as a backend search engine, but it is not an installer-selectable
+    // engine: Magento\Setup\Model\SearchConfigOptionsList hardcodes `elasticsearch8/opensearch`.
+    // The adapter registers it at runtime instead. Install with OpenSearch first; the adapter
+    // test suite then selects Algolia via @magentoConfigFixture (default/catalog/search/engine algolia).
+    // See https://github.com/algolia/algoliasearch-adapter-magento-2 for details.
     'search-engine' => 'opensearch',
-    'opensearch-host' => 'opensearch',
+    'opensearch-host' => 'localhost',
+    'opensearch-port' => 9200,
     'admin-user' => \Magento\TestFramework\Bootstrap::ADMIN_NAME,
     'admin-password' => \Magento\TestFramework\Bootstrap::ADMIN_PASSWORD,
     'admin-email' => \Magento\TestFramework\Bootstrap::ADMIN_EMAIL,
     'admin-firstname' => \Magento\TestFramework\Bootstrap::ADMIN_FIRSTNAME,
     'admin-lastname' => \Magento\TestFramework\Bootstrap::ADMIN_LASTNAME,
-    'disable-modules' => 'Magento_WebapiSecurity,Magento_Amqp,Magento_MysqlMq,Magento_MessageQueue',
-    'amqp-host' => 'rabbitmq',
-    'amqp-port' => '5672',
-    'amqp-user' => 'magento',
-    'amqp-password' => 'magento',
-    'consumers-wait-for-messages' => '0',
+    'disable-modules' => 'Magento_WebapiSecurity,Magento_Amqp',
 ];

@@ -1,8 +1,7 @@
 <?php
 
-namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
+namespace Algolia\AlgoliaSearch\Test\Integration\Support;
 
-use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Lock\Backend\Database;
@@ -11,24 +10,26 @@ use Magento\TestFramework\Helper\Bootstrap;
 use RuntimeException;
 
 /**
- * Holds the worker's store lock from the test process.
+ * Holds a named advisory lock from a test process.
  *
- * The spawned child takes this lock through LockManagerInterface, which resolves to the
- * database advisory-lock backend (GET_LOCK). The integration test framework replaces that backend
- * with a no-op DummyLocker in the test process, so the real implementation is constructed directly
- * here instead of through the framework's object manager.
+ * Locks taken through LockManagerInterface are no-ops in a test process because the integration
+ * framework's DI preferences replace the configured backend with a DummyLocker.
+ *
+ * This class re-constructs the real database backend directly so a test can hold the same named lock
+ * a spawned process or another client would contend for.
+ *
+ * The backend prefixes the name with the database name exactly as the core Magento backend does.
  */
-final class StoreLock
+class NamedLock
 {
     private bool $released = false;
 
     private function __construct(
         private readonly Database $backend,
-        private readonly string $lockName
-    ) {
-    }
+        private readonly string   $lockName
+    ) {}
 
-    public static function acquire(int $storeId): self
+    public static function acquire(string $name): self
     {
         $objectManager = Bootstrap::getObjectManager();
 
@@ -38,7 +39,7 @@ final class StoreLock
         $provider = (string) $deploymentConfig->get('lock/provider', LockBackendFactory::LOCK_DB);
         if ($provider !== LockBackendFactory::LOCK_DB) {
             throw new RuntimeException(
-                'StoreLock resolves the db lock provider, but the deployment config selects "' . $provider . '".'
+                'NamedLock supports the db lock provider, but the deployment config selects "' . $provider . '".'
             );
         }
 
@@ -50,13 +51,11 @@ final class StoreLock
             isset($lockConfig['prefix']) ? (string) $lockConfig['prefix'] : null
         );
 
-        $lockName = QueueWorker::STORE_LOCK_NAME_PREFIX . $storeId;
-
-        if (!$backend->lock($lockName, 0)) {
-            throw new RuntimeException('Could not acquire the store lock for store ' . $storeId . '.');
+        if (!$backend->lock($name, 0)) {
+            throw new RuntimeException('Could not acquire the named lock "' . $name . '".');
         }
 
-        return new self($backend, $lockName);
+        return new self($backend, $name);
     }
 
     public function release(): void

@@ -4,8 +4,10 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
 use Algolia\AlgoliaSearch\Model\Queue\Output\ConsoleQueueReporter;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
+use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
+use Algolia\AlgoliaSearch\Test\Integration\Support\NamedLock;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -142,7 +144,7 @@ class WorkerProcessPoolTest extends QueueTestCase
     {
         $this->seedSuccessJob($this->secondStoreId);
 
-        $lock = StoreLock::acquire($this->secondStoreId);
+        $lock = NamedLock::acquire(QueueWorker::STORE_LOCK_NAME_PREFIX . $this->secondStoreId);
 
         try {
             $heldRunId = 'held-' . uniqid();

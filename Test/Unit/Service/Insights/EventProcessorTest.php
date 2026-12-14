@@ -561,6 +561,51 @@ class EventProcessorTest extends TestCase
         $this->assertCount(1, $result);
     }
 
+    /**
+     * Order items loaded from sales_order_item always have the query param column set, even when its value is null
+     */
+    public function testGetItemsByQueryIdGroupsNullQueryIdUnderNoQueryIdKey(): void
+    {
+        $order = $this->createStub(Order::class);
+        $order->method('getAllVisibleItems')->willReturn([
+            $this->createOrderItemWithQueryId('1', 'query-1', 50.0, 1),
+            $this->createOrderItemWithNullQueryIdColumn('2', 15.0, 1),
+        ]);
+
+        $itemsByQueryId = $this->invokeMethod($this->createObjectToTest(), 'getItemsByQueryId', [$order]);
+
+        $this->assertSame(['query-1', '__NO_QUERY_ID__'], array_keys($itemsByQueryId));
+    }
+
+    public function testConvertPurchaseOmitsQueryIdForItemsWithNullQueryIdColumn(): void
+    {
+        $order = $this->createStub(Order::class);
+        $order->method('getAllVisibleItems')->willReturn([
+            $this->createOrderItemWithNullQueryIdColumn('1', 15.0, 1),
+        ]);
+
+        $insightsClient = $this->createMock(InsightsClient::class);
+        $insightsClient
+            ->expects($this->once())
+            ->method('pushEvents')
+            ->with(
+                $this->callback(function ($payload) {
+                    $this->assertCount(1, $payload['events']);
+                    $this->assertArrayNotHasKey(
+                        EventProcessorInterface::EVENT_KEY_QUERY_ID,
+                        $payload['events'][0]
+                    );
+
+                    return true;
+                }),
+                []
+            )
+            ->willReturn(['status' => 'ok']);
+
+        $this->createFullyConfiguredEventProcessor($insightsClient)
+            ->convertPurchase('purchase-event', 'products-index', $order);
+    }
+
     public function testConvertPurchaseHandlesLargeOrders(): void
     {
         $order = $this->createStub(Order::class);
@@ -843,6 +888,23 @@ class EventProcessorTest extends TestCase
         } else {
             $item->method('hasData')->with(InsightsHelper::QUOTE_ITEM_QUERY_PARAM)->willReturn(false);
         }
+
+        return $item;
+    }
+
+    protected function createOrderItemWithNullQueryIdColumn(string $id, float $price, int $qty): OrderItem
+    {
+        $product = $this->createStub(Product::class);
+        $product->method('getId')->willReturn($id);
+
+        $item = $this->createStub(OrderItem::class);
+        $item->method('getProduct')->willReturn($product);
+        $item->method('getPrice')->willReturn($price);
+        $item->method('getOriginalPrice')->willReturn($price);
+        $item->method('getDiscountAmount')->willReturn(0.0);
+        $item->method('getQtyOrdered')->willReturn($qty);
+        $item->method('hasData')->willReturnMap([[InsightsHelper::QUOTE_ITEM_QUERY_PARAM, true]]);
+        $item->method('getData')->willReturnMap([[InsightsHelper::QUOTE_ITEM_QUERY_PARAM, null, null]]);
 
         return $item;
     }

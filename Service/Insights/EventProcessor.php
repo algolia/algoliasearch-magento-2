@@ -335,7 +335,7 @@ class EventProcessor implements EventProcessorInterface
     /**
      * For a given Magento Order return an array of Items grouped by query ID.
      * If no query ID is found group this under self::NO_QUERY_ID_KEY
-     * (while `null` could be used this may lead to unexpected behavior)
+     * In PHP8.5, null array keys are deprecated.
      *
      * @return array<string, array<OrderItem[]>
      * NOTE: Items are not deduplicated so that aggregate revenue can be calculated by events model as needed
@@ -345,8 +345,8 @@ class EventProcessor implements EventProcessorInterface
         $itemsByQueryId = [];
         /** @var OrderItem $item */
         foreach ($order->getAllVisibleItems() as $item) {
-            if ($item->hasData(InsightsHelper::QUOTE_ITEM_QUERY_PARAM)) {
-                $queryId = $item->getData(InsightsHelper::QUOTE_ITEM_QUERY_PARAM);
+            $queryId = $item->getData(InsightsHelper::QUOTE_ITEM_QUERY_PARAM);
+            if (!empty($queryId)) {
                 $itemsByQueryId[$queryId][] = $item;
             }
             else {

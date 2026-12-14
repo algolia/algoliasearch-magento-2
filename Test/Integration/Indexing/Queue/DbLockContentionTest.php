@@ -46,6 +46,8 @@ class DbLockContentionTest extends QueueTestCase
 
     private int $storeId;
 
+    private ?bool $hasDataLockWaitsTable = null;
+
     /**
      * @throws NoSuchEntityException
      * @throws Zend_Db_Statement_Exception
@@ -303,13 +305,41 @@ class DbLockContentionTest extends QueueTestCase
     private function fetchLockWaitsForConnection(int $connectionId): int
     {
         return (int) $this->connection->fetchOne(
-            'SELECT COUNT(*)'
+            $this->lockWaitCountQuery(),
+            [$connectionId]
+        );
+    }
+
+    /**
+     * MySQL 8 exposes lock waits through performance_schema.data_lock_waits and no longer
+     * provides information_schema.INNODB_LOCK_WAITS, which MariaDB still uses.
+     */
+    private function lockWaitCountQuery(): string
+    {
+        if ($this->hasDataLockWaitsTable()) {
+            return 'SELECT COUNT(*)'
+                . ' FROM performance_schema.data_lock_waits AS lock_waits'
+                . ' JOIN information_schema.INNODB_TRX AS holder'
+                . ' ON holder.trx_id = lock_waits.BLOCKING_ENGINE_TRANSACTION_ID'
+                . ' WHERE holder.trx_mysql_thread_id = ?';
+        }
+
+        return 'SELECT COUNT(*)'
             . ' FROM information_schema.INNODB_LOCK_WAITS AS lock_waits'
             . ' JOIN information_schema.INNODB_TRX AS holder'
             . ' ON holder.trx_id = lock_waits.blocking_trx_id'
-            . ' WHERE holder.trx_mysql_thread_id = ?',
-            [$connectionId]
-        );
+            . ' WHERE holder.trx_mysql_thread_id = ?';
+    }
+
+    private function hasDataLockWaitsTable(): bool
+    {
+        return $this->hasDataLockWaitsTable ??= (int) $this->connection->fetchOne(
+            'SELECT COUNT(*)'
+            . ' FROM information_schema.TABLES'
+            . ' WHERE TABLE_SCHEMA = ?'
+            . ' AND TABLE_NAME = ?',
+            ['performance_schema', 'data_lock_waits']
+        ) > 0;
     }
 
     /**

@@ -78,6 +78,14 @@ class QueueOrchestrator
         ?int $maxProcessesOverride,
         QueueReporterInterface $reporter
     ): bool {
+        if (!$this->maxProcessesResolver->isProcessSpawningSupported()) {
+            $reporter->warning(
+                'Process spawning is not supported in this environment, falling back to sequential processing.'
+            );
+
+            return $this->runSequential($reporter);
+        }
+
         if (!$this->lockManager->lock(self::ORCHESTRATOR_LOCK_NAME, 0)) {
             $reporter->warning('Indexing queue orchestration is already running, skipping.');
 

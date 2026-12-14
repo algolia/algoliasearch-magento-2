@@ -76,12 +76,23 @@ class MaxProcessesResolver
     }
 
     /**
-     * Covers both a missing proc_open and one disabled via disable_functions
-     * (PHP removes disabled functions from the function table).
+     *  Mockable helper for testing.
+     */
+    protected function isCliSapi(): bool
+    {
+        return PHP_SAPI === 'cli';
+    }
+
+    /**
+     * Process spawning requires that proc_open is available on the host system.
+     * (PHP removes disabled functions from the function table.)
+     * Windows (different shell semantics) and non-CLI SAPIs are also not supported. 
      */
     public function isProcessSpawningSupported(): bool
     {
-        return function_exists('proc_open') && '\\' !== \DIRECTORY_SEPARATOR;
+        return function_exists('proc_open')
+            && DIRECTORY_SEPARATOR !== '\\'
+            && $this->isCliSapi();
     }
 
     protected function detectCpuCores(): int

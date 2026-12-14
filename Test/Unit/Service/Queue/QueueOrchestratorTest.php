@@ -27,14 +27,18 @@ class QueueOrchestratorTest extends TestCase
         ?StoreNameFetcher $storeNameFetcher = null,
         ?MaxProcessesResolver $maxProcessesResolver = null,
         ?WorkerProcessPool $workerProcessPool = null,
+        bool $spawningSupported = true,
     ): QueueOrchestrator {
         $credentialsManager ??= $this->createStub(AlgoliaCredentialsManager::class);
         $credentialsManager->method('checkCredentialsWithSearchOnlyAPIKey')->willReturn(true);
 
+        $maxProcessesResolver ??= $this->createStub(MaxProcessesResolver::class);
+        $maxProcessesResolver->method('isProcessSpawningSupported')->willReturn($spawningSupported);
+
         return new QueueOrchestrator(
             $queue ?? $this->createStub(Queue::class),
             $lockManager ?? $this->createStub(LockManagerInterface::class),
-            $maxProcessesResolver ?? $this->createStub(MaxProcessesResolver::class),
+            $maxProcessesResolver,
             $workerProcessPool ?? $this->createStub(WorkerProcessPool::class),
             $storeNameFetcher ?? $this->createStub(StoreNameFetcher::class),
             $credentialsManager,
@@ -108,6 +112,35 @@ class QueueOrchestratorTest extends TestCase
         $success = $this->createObjectToTest(queue: $queue)->runSequential($reporter);
 
         $this->assertFalse($success);
+    }
+
+    public function testOrchestrateFallsBackToSequentialWhenProcessSpawningIsUnsupported(): void
+    {
+        $lockManager = $this->createMock(LockManagerInterface::class);
+        $lockManager->expects($this->never())->method('lock');
+        $lockManager->expects($this->never())->method('unlock');
+
+        $queue = $this->createMock(Queue::class);
+        $queue->expects($this->never())->method('discoverPendingStoreIds');
+        $queue->expects($this->never())->method('hasStorelessPendingJobs');
+        $queue->expects($this->once())->method('runCron');
+
+        $workerProcessPool = $this->createMock(WorkerProcessPool::class);
+        $workerProcessPool->expects($this->never())->method('run');
+
+        $reporter = $this->createMock(ConsoleQueueReporter::class);
+        $reporter->expects($this->once())
+            ->method('warning')
+            ->with('Process spawning is not supported in this environment, falling back to sequential processing.');
+
+        $success = $this->createObjectToTest(
+            queue: $queue,
+            lockManager: $lockManager,
+            workerProcessPool: $workerProcessPool,
+            spawningSupported: false
+        )->orchestrate(null, $reporter);
+
+        $this->assertTrue($success);
     }
 
     public function testOrchestrateSkipsWhenLockIsHeld(): void

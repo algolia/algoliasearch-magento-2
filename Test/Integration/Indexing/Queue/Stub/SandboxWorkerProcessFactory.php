@@ -12,17 +12,46 @@ use Symfony\Component\Process\Process;
 /**
  * Spawns workers that boot the integration sandbox instead of the real Magento installation.
  *
- * The child runs through the entry point script, which injects the sandbox MAGE_DIRS into
- * $_SERVER before booting bin/magento. Config is read from the sandbox database, so it must
- * also be written there.
+ * The child runs through the entry point script (sandbox_worker_entry.php), which injects
+ * the sandbox MAGE_DIRS into $_SERVER before booting bin/magento. Config is read from the
+ * sandbox database, so it must also be written there.
  *
- * @see QueueTestCase::setConfigForChild()
+ * @see Test/Integration/Indexing/Queue/Stub/sandbox_worker_entry.php
+ * @see QueueTestCase::setConfigForChild() for how config is passed to the worker processes
  */
 class SandboxWorkerProcessFactory extends WorkerProcessFactory
 {
     public const string INIT_PARAMS_ENV_VAR = 'ALGOLIA_TEST_MAGE_INIT_PARAMS';
 
+    public const string HOLD_ENV_VAR = 'ALGOLIA_TEST_WORKER_HOLD';
+
     protected const int WORKER_TIMEOUT_SECONDS = 120;
+
+    /** @var array<int, array{readyFile: string, releaseFile: string, timeoutSeconds: int}> */
+    protected array $holds = [];
+
+    /**
+     * Captures an optional environment config to hold workers for a store at a wait point in the sandbox
+     * entry script, before Magento boots, until the release file exists. The entry script creates the
+     * ready file once it reaches the wait point.
+     *
+     * @param int $storeId The store worker to hold
+     * @param string $readyFile Temp file to capture the signal that the process is active
+     * @param string $releaseFile Temp file to capture the signal the the process hold is done
+     * @param int $timeoutSeconds Optional timeout period until the hold - defaults to 10 seconds
+     */
+    public function holdWorkerForStore(
+        int $storeId,
+        string $readyFile,
+        string $releaseFile,
+        int $timeoutSeconds = 10
+    ): void {
+        $this->holds[$storeId] = [
+            'readyFile' => $readyFile,
+            'releaseFile' => $releaseFile,
+            'timeoutSeconds' => $timeoutSeconds,
+        ];
+    }
 
     /**
      * @throws \JsonException
@@ -31,7 +60,10 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
     {
         return $this->objectManager->create(WorkerProcess::class, [
             'storeId' => $storeId,
-            'process' => $this->createProcess($this->buildCommand($storeId, $runId)),
+            'process' => $this->createProcess(
+                $this->buildCommand($storeId, $runId),
+                $this->buildHoldEnv($storeId)
+            ),
         ]);
     }
 
@@ -40,21 +72,40 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
      * Also used by tests that need one sequential child before exercising the pool.
      *
      * @param string[] $command
+     * @param array<string, string> $extraEnv
      *
      * @throws \JsonException
      */
-    public function createProcess(array $command): Process
+    public function createProcess(array $command, array $extraEnv = []): Process
     {
         $process = $this->processFactory->create([
             'command' => $command,
             'cwd' => $this->directoryList->getRoot(),
             'env' => [
                 self::INIT_PARAMS_ENV_VAR => json_encode($this->buildInitParams(), JSON_THROW_ON_ERROR),
+                ...$extraEnv,
             ],
         ]);
         $process->setTimeout(self::WORKER_TIMEOUT_SECONDS); //prevent a hung test suite
 
         return $process;
+    }
+
+    /**
+     *
+     * @throws \JsonException
+     *
+     * @return array<string, string>
+     */
+    protected function buildHoldEnv(int $storeId): array
+    {
+        if (!isset($this->holds[$storeId])) {
+            return []; // We only boot the hold environment for a registered store
+        }
+
+        return [
+            self::HOLD_ENV_VAR => json_encode($this->holds[$storeId], JSON_THROW_ON_ERROR),
+        ];
     }
 
     /**

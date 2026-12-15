@@ -21,15 +21,33 @@ class RecordingWorkerProcessPool extends WorkerProcessPool
     /** @var array<int, float> First observed exit time keyed by store ID */
     public array $endedAt = [];
 
+    /** @var (\Closure(int): void)|null Called with the store ID before the worker is spawned */
+    public ?\Closure $beforeStart = null;
+
+    /** @var (\Closure(int): void)|null Called with the store ID after the worker is spawned */
+    public ?\Closure $afterStart = null;
+
     protected function startWorker(int $storeId, ?string $runId = null): WorkerProcess
     {
+        if ($this->beforeStart !== null) {
+            ($this->beforeStart)($storeId);
+        }
+
         $worker = parent::startWorker($storeId, $runId);
 
         $this->startedAt[$storeId] = microtime(true);
 
+        if ($this->afterStart !== null) {
+            ($this->afterStart)($storeId);
+        }
+
         return $worker;
     }
 
+    /**
+     * We know when the child process starts but not when it ends.
+     * This hook polls until the worker completes.
+     */
     protected function relayLines(WorkerProcess $worker, QueueReporterInterface $reporter): void
     {
         parent::relayLines($worker, $reporter);

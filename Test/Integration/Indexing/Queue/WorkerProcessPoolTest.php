@@ -24,6 +24,8 @@ use Symfony\Component\Console\Output\BufferedOutput;
 #[Group('algolia_queue_workers')]
 class WorkerProcessPoolTest extends QueueTestCase
 {
+    private const int WAIT_POINT_TIMEOUT_SECONDS = 30; // how long to wait until a process hold fails
+
     private SandboxWorkerProcessFactory $workerProcessFactory;
 
     private StoreNameFetcher $storeNameFetcher;
@@ -97,43 +99,93 @@ class WorkerProcessPoolTest extends QueueTestCase
 
     /**
      * Every store's worker drains only its own rows, so two stores pending together are each
-     * drained by their own spawned process. The second worker must be started before the
-     * first one exits, which is what makes the run concurrent rather than sequential.
+     * drained by their own spawned process. The first worker is held at a wait point until the
+     * second worker has been started, proving the pool runs them concurrently rather than
+     * sequentially (and not merely observing a fast first exit after both were spawned).
      */
     public function testParallelWorkersDrainTheirOwnStores(): void
     {
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
+        $readyFile = $this->uniqueTempPath('ready'); // captures the signal that the process is live
+        $releaseFile = $this->uniqueTempPath('release'); // captures a signal that releases the process hold
+        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile);
+
         $pool = $this->createLifecycleRecordingPool();
+        $firstWorkerReachedWaitPoint = false;
+        $firstStoreReleasedAt = null;
 
-        [$exitCodes, $output] = $this->runPool(
-            [$this->storeId, $this->secondStoreId],
-            2,
-            'parallel-' . uniqid(),
-            $pool
-        );
+        // Callback for second store to wait for the first worker
+        $pool->beforeStart = function (int $storeId) use (
+            $pool,
+            $readyFile,
+            &$firstWorkerReachedWaitPoint
+        ): void {
+            if ($storeId !== $this->secondStoreId) {
+                return;
+            }
 
-        $this->assertSame(0, $exitCodes[$this->storeId] ?? null, 'The first store worker must succeed. ' . $output);
-        $this->assertSame(0, $exitCodes[$this->secondStoreId] ?? null, 'The second store worker must succeed. ' . $output);
-        $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The first store must drain.');
-        $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The second store must drain.');
+            $firstWorkerReachedWaitPoint = $this->waitForFileOrWorkerExit(
+                $readyFile,
+                $pool,
+                $this->storeId
+            );
+        };
 
-        $this->assertArrayHasKey(
-            $this->storeId,
-            $pool->endedAt,
-            'The first worker exit was never observed. ' . $output
-        );
-        $this->assertArrayHasKey(
-            $this->secondStoreId,
-            $pool->startedAt,
-            'The second worker was never started. ' . $output
-        );
-        $this->assertLessThan(
-            $pool->endedAt[$this->storeId],
-            $pool->startedAt[$this->secondStoreId],
-            'The second worker must start before the first one exits: the pool ran the workers sequentially.'
-        );
+        // Callback for second worker to release the first worker
+        $pool->afterStart = function (int $storeId) use ($releaseFile, &$firstStoreReleasedAt): void {
+            if ($storeId !== $this->secondStoreId) {
+                return;
+            }
+
+            $firstStoreReleasedAt = microtime(true);
+            touch($releaseFile); //signals the release to sandbox entry script for first worker
+        };
+
+        try {
+            [$exitCodes, $output] = $this->runPool(
+                [$this->storeId, $this->secondStoreId],
+                2,
+                'parallel-' . uniqid(),
+                $pool
+            );
+
+            $this->assertTrue(
+                $firstWorkerReachedWaitPoint,
+                'The first worker never reached its wait point before the second worker was started. ' . $output
+            );
+            $this->assertNotNull($firstStoreReleasedAt, 'The first worker was never released from its wait point.');
+            $this->assertSame(0, $exitCodes[$this->storeId] ?? null, 'The first store worker must succeed. ' . $output);
+            $this->assertSame(0, $exitCodes[$this->secondStoreId] ?? null, 'The second store worker must succeed. ' . $output);
+            $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The first store must drain.');
+            $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The second store must drain.');
+
+            $this->assertArrayHasKey(
+                $this->storeId,
+                $pool->endedAt,
+                'The first worker exit was never observed. ' . $output
+            );
+            $this->assertArrayHasKey(
+                $this->secondStoreId,
+                $pool->startedAt,
+                'The second worker was never started. ' . $output
+            );
+            $this->assertLessThan(
+                $pool->endedAt[$this->storeId],
+                $pool->startedAt[$this->secondStoreId],
+                'The second worker must start before the first one exits: the pool ran the workers sequentially.'
+            );
+            $this->assertGreaterThanOrEqual(
+                $firstStoreReleasedAt,
+                $pool->endedAt[$this->storeId],
+                'The first worker exited before it was released from its wait point.'
+            );
+        } finally {
+            touch($releaseFile);
+            @unlink($readyFile);
+            @unlink($releaseFile);
+        }
     }
 
     /**
@@ -362,6 +414,41 @@ class WorkerProcessPoolTest extends QueueTestCase
         return $this->objectManager->create(RecordingWorkerProcessPool::class, [
             'workerProcessFactory' => $this->workerProcessFactory,
         ]);
+    }
+
+    private function uniqueTempPath(string $suffix): string
+    {
+        return sys_get_temp_dir() . '/algolia_worker_pool_' . $suffix . '_' . uniqid('', true);
+    }
+
+    /**
+     * Waits for the held worker to signal it reached its wait point. Stops early when the worker
+     * is observed exiting instead, so a sequentially run pool fails without waiting out the gate.
+     *
+     * @return bool Whether the worker reached the expected wait point, false means something went wrong
+     */
+    private function waitForFileOrWorkerExit(
+        string $readyFile,
+        RecordingWorkerProcessPool $pool,
+        int $storeId
+    ): bool {
+        $deadline = microtime(true) + self::WAIT_POINT_TIMEOUT_SECONDS;
+
+        while (microtime(true) < $deadline) {
+            clearstatcache(true, $readyFile);
+
+            if (file_exists($readyFile)) { // set by sandbox entry script of first worker
+                return true; // process is running
+            }
+
+            if (isset($pool->endedAt[$storeId])) {
+                return false; // process ended before wait point
+            }
+
+            usleep(50000);
+        }
+
+        return false; // timeout
     }
 
     // PREFIX INSPECTION

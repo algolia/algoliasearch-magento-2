@@ -24,7 +24,8 @@ use Symfony\Component\Console\Output\BufferedOutput;
 #[Group('algolia_queue_workers')]
 class WorkerProcessPoolTest extends QueueTestCase
 {
-    private const int WAIT_POINT_TIMEOUT_SECONDS = 30; // how long to wait until a process hold fails
+    private const int WAIT_POINT_TIMEOUT_SECONDS = 30; // how long the parent waits for a worker signal
+    private const int HOLD_TIMEOUT_SECONDS = self::WAIT_POINT_TIMEOUT_SECONDS + 10; // margin to outlive parent wait
 
     private SandboxWorkerProcessFactory $workerProcessFactory;
 
@@ -116,7 +117,12 @@ class WorkerProcessPoolTest extends QueueTestCase
 
         $readyFile = $this->uniqueTempPath('ready'); // captures the signal that the process is live
         $releaseFile = $this->uniqueTempPath('release'); // captures a signal that releases the process hold
-        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile);
+        $this->workerProcessFactory->holdWorkerForStore(
+            $this->storeId,
+            $readyFile,
+            $releaseFile,
+            self::HOLD_TIMEOUT_SECONDS
+        );
 
         $pool = $this->createControlledPool();
         $firstWorkerReachedWaitPoint = false;

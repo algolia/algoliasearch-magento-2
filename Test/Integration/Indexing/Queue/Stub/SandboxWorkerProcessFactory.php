@@ -16,6 +16,9 @@ use Symfony\Component\Process\Process;
  * the sandbox MAGE_DIRS into $_SERVER before booting bin/magento. Config is read from the
  * sandbox database, so it must also be written there.
  *
+ * Optionally bootstraps test environment to record lifecycle events or perform a hold on a
+ * worker process.
+ *
  * @see Test/Integration/Indexing/Queue/Stub/sandbox_worker_entry.php
  * @see QueueTestCase::setConfigForChild() for how config is passed to the worker processes
  */
@@ -27,7 +30,13 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
 
     public const string TRACE_ENV_VAR = 'ALGOLIA_TEST_WORKER_TRACE';
 
+    public const string EVENT_STARTED = 'started';
+
+    public const string EVENT_EXITED = 'exited';
+
     protected const int WORKER_TIMEOUT_SECONDS = 120;
+
+    protected const int TRACE_POLL_INTERVAL_MICROSECONDS = 50000;
 
     /** @var array<int, array{readyFile: string, releaseFile: string, timeoutSeconds: int}> */
     protected array $holds = [];
@@ -63,11 +72,77 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
      * own start and exit timestamps to a trace file.
      *
      * @param int $storeId The store worker to trace
-     * @param string $traceFile Temp file the process writes its lifecycle events to
      */
-    public function traceWorkerForStore(int $storeId, string $traceFile): void
+    public function traceWorkerForStore(int $storeId): void
     {
-        $this->traces[$storeId] = $traceFile;
+        $this->traces[$storeId] = sys_get_temp_dir() . '/algolia_worker_trace_' . $storeId . '_' . uniqid('', true);
+    }
+
+    /**
+     * Waits for a traced worker to append an event to its trace file.
+     *
+     * @param string $event One of the EVENT_* constants
+     * @param int $timeoutSeconds How long to wait for the event
+     *
+     * @return bool Whether the event was recorded before the deadline
+     */
+    public function waitForTraceEvent(int $storeId, string $event, int $timeoutSeconds): bool
+    {
+        $deadline = microtime(true) + $timeoutSeconds;
+
+        while (microtime(true) < $deadline) {
+            if (array_key_exists($event, $this->getTraceEvents($storeId))) {
+                return true;
+            }
+
+            usleep(self::TRACE_POLL_INTERVAL_MICROSECONDS);
+        }
+
+        return false;
+    }
+
+    /**
+     * Reads lifecycle events written by the sandbox entry script:
+     * <event> <timestamp in floating point seconds>
+     *
+     * @return array<string, float> Timestamp keyed by event name
+     *
+     * @see Test/Integration/Indexing/Queue/Stub/sandbox_worker_entry.php
+     */
+    public function getTraceEvents(int $storeId): array
+    {
+        $traceFile = $this->traces[$storeId] ?? null;
+
+        if ($traceFile === null) {
+            return [];
+        }
+
+        clearstatcache(true, $traceFile);
+
+        if (!file_exists($traceFile)) {
+            return [];
+        }
+
+        $events = [];
+
+        foreach (file($traceFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $parts = explode(' ', $line, 2);
+
+            if (count($parts) === 2) {
+                $events[$parts[0]] = (float) $parts[1];
+            }
+        }
+
+        return $events;
+    }
+
+    public function clearTraces(): void
+    {
+        foreach ($this->traces as $traceFile) {
+            @unlink($traceFile);
+        }
+
+        $this->traces = [];
     }
 
     /**

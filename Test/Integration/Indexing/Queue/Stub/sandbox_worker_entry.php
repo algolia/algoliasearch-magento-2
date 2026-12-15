@@ -8,7 +8,7 @@
  *
  * It also provides a mechanism to hold a process before it completes so that expected semantics can be
  * proven and not assumed. (e.g. A worker that completes before it can be properly evaluated by the harness
- * can give a false positive.)
+ * can give a false positive.) Any held process stamps its own exit time to a file when it ends.
  */
 $encodedInitParams = getenv('ALGOLIA_TEST_MAGE_INIT_PARAMS');
 
@@ -27,6 +27,11 @@ $holdSpec = getenv('ALGOLIA_TEST_WORKER_HOLD');
 
 if ($holdSpec) {
     $hold = json_decode($holdSpec, true, 512, JSON_THROW_ON_ERROR);
+
+    // Source of truth for when this worker actually ended
+    register_shutdown_function(static function () use ($hold): void {
+        file_put_contents($hold['exitedFile'], sprintf('%.6F', microtime(true)));
+    });
 
     // Signals to harness that this process is truly active
     file_put_contents($hold['readyFile'], (string) getmypid());

@@ -27,28 +27,31 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
 
     protected const int WORKER_TIMEOUT_SECONDS = 120;
 
-    /** @var array<int, array{readyFile: string, releaseFile: string, timeoutSeconds: int}> */
+    /** @var array<int, array{readyFile: string, releaseFile: string, exitedFile: string, timeoutSeconds: int}> */
     protected array $holds = [];
 
     /**
      * Captures an optional environment config to hold workers for a store at a wait point in the sandbox
      * entry script, before Magento boots, until the release file exists. The entry script creates the
-     * ready file once it reaches the wait point.
+     * ready file once it reaches the wait point and stamps the exit file when the process ends.
      *
      * @param int $storeId The store worker to hold
      * @param string $readyFile Temp file to capture the signal that the process is active
      * @param string $releaseFile Temp file to capture the signal the the process hold is done
+     * @param string $exitedFile Temp file the process writes its own exit timestamp to
      * @param int $timeoutSeconds Optional timeout period until the hold - defaults to 10 seconds
      */
     public function holdWorkerForStore(
-        int $storeId,
+        int    $storeId,
         string $readyFile,
         string $releaseFile,
-        int $timeoutSeconds = 10
+        string $exitedFile,
+        int    $timeoutSeconds = 10
     ): void {
         $this->holds[$storeId] = [
             'readyFile' => $readyFile,
             'releaseFile' => $releaseFile,
+            'exitedFile' => $exitedFile,
             'timeoutSeconds' => $timeoutSeconds,
         ];
     }

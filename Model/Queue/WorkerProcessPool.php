@@ -20,6 +20,8 @@ class WorkerProcessPool
     }
 
     /**
+     * Runs a pool of workers as child processes and blocks the main process until all workers exit.
+     *
      * @param int[] $storeIds
      * @param string|null $runId Correlation ID forwarded to every spawned worker's --run-id option
      *

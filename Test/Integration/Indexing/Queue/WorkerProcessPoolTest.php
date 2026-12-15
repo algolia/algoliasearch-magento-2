@@ -110,7 +110,8 @@ class WorkerProcessPoolTest extends QueueTestCase
 
         $readyFile = $this->uniqueTempPath('ready'); // captures the signal that the process is live
         $releaseFile = $this->uniqueTempPath('release'); // captures a signal that releases the process hold
-        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile);
+        $exitedFile = $this->uniqueTempPath('exited'); // stamped by the child when it actually ends
+        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile, $exitedFile);
 
         $pool = $this->createLifecycleRecordingPool();
         $firstWorkerReachedWaitPoint = false;
@@ -162,29 +163,27 @@ class WorkerProcessPoolTest extends QueueTestCase
             $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The second store must drain.');
 
             $this->assertArrayHasKey(
-                $this->storeId,
-                $pool->endedAt,
-                'The first worker exit was never observed. ' . $output
-            );
-            $this->assertArrayHasKey(
                 $this->secondStoreId,
                 $pool->startedAt,
                 'The second worker was never started. ' . $output
             );
+            $this->assertFileExists($exitedFile, 'The first worker never recorded its exit time. ' . $output);
+            $exitedAt = (float) file_get_contents($exitedFile);
             $this->assertLessThan(
-                $pool->endedAt[$this->storeId],
+                $exitedAt,
                 $pool->startedAt[$this->secondStoreId],
                 'The second worker must start before the first one exits: the pool ran the workers sequentially.'
             );
             $this->assertGreaterThanOrEqual(
                 $firstStoreReleasedAt,
-                $pool->endedAt[$this->storeId],
+                $exitedAt,
                 'The first worker exited before it was released from its wait point.'
             );
         } finally {
             touch($releaseFile);
             @unlink($readyFile);
             @unlink($releaseFile);
+            @unlink($exitedFile);
         }
     }
 
@@ -441,7 +440,7 @@ class WorkerProcessPoolTest extends QueueTestCase
                 return true; // process is running
             }
 
-            if (isset($pool->endedAt[$storeId])) {
+            if (isset($pool->workers[$storeId]) && !$pool->workers[$storeId]->isRunning()) {
                 return false; // process ended before wait point
             }
 

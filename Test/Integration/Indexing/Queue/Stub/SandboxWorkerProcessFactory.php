@@ -44,6 +44,9 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
     /** @var array<int, string> Trace file path keyed by store ID */
     protected array $traces = [];
 
+    /** @var Process[] Every process created by this factory, so a test can stop leftovers */
+    protected array $processes = [];
+
     /**
      * Captures an optional environment config to hold workers for a store at a wait point in the sandbox
      * entry script, before Magento boots, until the release file exists. The entry script creates the
@@ -136,6 +139,21 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
         return $events;
     }
 
+    /**
+     * Terminates any spawned process still running, so a held or orphaned worker cannot
+     * outlive its test and touch shared state during teardown.
+     */
+    public function stopWorkers(): void
+    {
+        foreach ($this->processes as $process) {
+            if ($process->isRunning()) {
+                $process->stop(0);
+            }
+        }
+
+        $this->processes = [];
+    }
+
     public function clearTraces(): void
     {
         foreach ($this->traces as $traceFile) {
@@ -179,6 +197,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
             ],
         ]);
         $process->setTimeout(self::WORKER_TIMEOUT_SECONDS); //prevent a hung test suite
+        $this->processes[] = $process;
 
         return $process;
     }

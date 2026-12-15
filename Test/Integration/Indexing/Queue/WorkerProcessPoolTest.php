@@ -210,7 +210,12 @@ class WorkerProcessPoolTest extends QueueTestCase
                 'The first worker exited before it was released from its wait point.'
             );
         } finally {
-            touch($releaseFile);
+            // Stop children before removing their signal files: a held child that misses the
+            // brief touch/unlink window would otherwise run the worker after teardown.
+            $this->workerProcessFactory->stopWorkers();
+            $pool->beforeStart = null; // break the pool <-> closure reference cycle
+            $pool->afterStart = null;
+            $pool->workers = [];
             @unlink($readyFile);
             @unlink($releaseFile);
             $this->workerProcessFactory->clearTraces();

@@ -25,35 +25,49 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
 
     public const string HOLD_ENV_VAR = 'ALGOLIA_TEST_WORKER_HOLD';
 
+    public const string TRACE_ENV_VAR = 'ALGOLIA_TEST_WORKER_TRACE';
+
     protected const int WORKER_TIMEOUT_SECONDS = 120;
 
-    /** @var array<int, array{readyFile: string, releaseFile: string, exitedFile: string, timeoutSeconds: int}> */
+    /** @var array<int, array{readyFile: string, releaseFile: string, timeoutSeconds: int}> */
     protected array $holds = [];
+
+    /** @var array<int, string> Trace file path keyed by store ID */
+    protected array $traces = [];
 
     /**
      * Captures an optional environment config to hold workers for a store at a wait point in the sandbox
      * entry script, before Magento boots, until the release file exists. The entry script creates the
-     * ready file once it reaches the wait point and stamps the exit file when the process ends.
+     * ready file once it reaches the wait point.
      *
      * @param int $storeId The store worker to hold
      * @param string $readyFile Temp file to capture the signal that the process is active
      * @param string $releaseFile Temp file to capture the signal the the process hold is done
-     * @param string $exitedFile Temp file the process writes its own exit timestamp to
      * @param int $timeoutSeconds Optional timeout period until the hold - defaults to 10 seconds
      */
     public function holdWorkerForStore(
         int    $storeId,
         string $readyFile,
         string $releaseFile,
-        string $exitedFile,
         int    $timeoutSeconds = 10
     ): void {
         $this->holds[$storeId] = [
             'readyFile' => $readyFile,
             'releaseFile' => $releaseFile,
-            'exitedFile' => $exitedFile,
             'timeoutSeconds' => $timeoutSeconds,
         ];
+    }
+
+    /**
+     * Captures an optional environment config for the sandbox entry script to record the worker's
+     * own start and exit timestamps to a trace file.
+     *
+     * @param int $storeId The store worker to trace
+     * @param string $traceFile Temp file the process writes its lifecycle events to
+     */
+    public function traceWorkerForStore(int $storeId, string $traceFile): void
+    {
+        $this->traces[$storeId] = $traceFile;
     }
 
     /**
@@ -65,7 +79,7 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
             'storeId' => $storeId,
             'process' => $this->createProcess(
                 $this->buildCommand($storeId, $runId),
-                $this->buildHoldEnv($storeId)
+                $this->buildHarnessEnv($storeId)
             ),
         ]);
     }
@@ -95,20 +109,25 @@ class SandboxWorkerProcessFactory extends WorkerProcessFactory
     }
 
     /**
+     * Compiles optional harness config for a single store based on what was already registered.
      *
      * @throws \JsonException
      *
      * @return array<string, string>
      */
-    protected function buildHoldEnv(int $storeId): array
+    protected function buildHarnessEnv(int $storeId): array
     {
-        if (!isset($this->holds[$storeId])) {
-            return []; // We only boot the hold environment for a registered store
+        $env = [];
+
+        if (isset($this->holds[$storeId])) {
+            $env[self::HOLD_ENV_VAR] = json_encode($this->holds[$storeId], JSON_THROW_ON_ERROR);
         }
 
-        return [
-            self::HOLD_ENV_VAR => json_encode($this->holds[$storeId], JSON_THROW_ON_ERROR),
-        ];
+        if (isset($this->traces[$storeId])) {
+            $env[self::TRACE_ENV_VAR] = $this->traces[$storeId];
+        }
+
+        return $env;
     }
 
     /**

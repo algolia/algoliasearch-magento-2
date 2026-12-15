@@ -6,7 +6,7 @@ use Algolia\AlgoliaSearch\Model\Queue\Output\ConsoleQueueReporter;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
 use Algolia\AlgoliaSearch\Service\Queue\QueueWorker;
 use Algolia\AlgoliaSearch\Service\StoreNameFetcher;
-use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\RecordingWorkerProcessPool;
+use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\ControlledWorkerProcessPool;
 use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Algolia\AlgoliaSearch\Test\Integration\Support\NamedLock;
 use PHPUnit\Framework\Attributes\Group;
@@ -102,19 +102,27 @@ class WorkerProcessPoolTest extends QueueTestCase
      * drained by their own spawned process. The first worker is held at a wait point until the
      * second worker has been started, proving the pool runs them concurrently rather than
      * sequentially (and not merely observing a fast first exit after both were spawned).
+     *
+     * Worker lifecycle timestamps come from the child's own trace file: the entry script stamps
+     * its start and registers its exit stamp, independent of the hold.
      */
     public function testParallelWorkersDrainTheirOwnStores(): void
     {
         $this->seedSuccessJob($this->storeId);
         $this->seedSuccessJob($this->secondStoreId);
 
+        $firstTraceFile = $this->uniqueTempPath('first_trace');
+        $secondTraceFile = $this->uniqueTempPath('second_trace');
+        $this->workerProcessFactory->traceWorkerForStore($this->storeId, $firstTraceFile);
+        $this->workerProcessFactory->traceWorkerForStore($this->secondStoreId, $secondTraceFile);
+
         $readyFile = $this->uniqueTempPath('ready'); // captures the signal that the process is live
         $releaseFile = $this->uniqueTempPath('release'); // captures a signal that releases the process hold
-        $exitedFile = $this->uniqueTempPath('exited'); // stamped by the child when it actually ends
-        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile, $exitedFile);
+        $this->workerProcessFactory->holdWorkerForStore($this->storeId, $readyFile, $releaseFile);
 
-        $pool = $this->createLifecycleRecordingPool();
+        $pool = $this->createControlledPool();
         $firstWorkerReachedWaitPoint = false;
+        $secondWorkerStartObserved = false;
         $firstStoreReleasedAt = null;
 
         // Callback for second store to wait for the first worker
@@ -135,11 +143,17 @@ class WorkerProcessPoolTest extends QueueTestCase
         };
 
         // Callback for second worker to release the first worker
-        $pool->afterStart = function (int $storeId) use ($releaseFile, &$firstStoreReleasedAt): void {
+        $pool->afterStart = function (int $storeId) use (
+            $releaseFile,
+            $secondTraceFile,
+            &$secondWorkerStartObserved,
+            &$firstStoreReleasedAt
+        ): void {
             if ($storeId !== $this->secondStoreId) {
                 return;
             }
 
+            $secondWorkerStartObserved = $this->waitForTraceEvent($secondTraceFile, 'started');
             $firstStoreReleasedAt = microtime(true);
             touch($releaseFile); //signals the release to sandbox entry script for first worker
         };
@@ -156,34 +170,44 @@ class WorkerProcessPoolTest extends QueueTestCase
                 $firstWorkerReachedWaitPoint,
                 'The first worker never reached its wait point before the second worker was started. ' . $output
             );
+            $this->assertTrue(
+                $secondWorkerStartObserved,
+                'The second worker never recorded its start time. ' . $output
+            );
             $this->assertNotNull($firstStoreReleasedAt, 'The first worker was never released from its wait point.');
             $this->assertSame(0, $exitCodes[$this->storeId] ?? null, 'The first store worker must succeed. ' . $output);
             $this->assertSame(0, $exitCodes[$this->secondStoreId] ?? null, 'The second store worker must succeed. ' . $output);
             $this->assertSame(0, $this->countJobsForStore($this->storeId), 'The first store must drain.');
             $this->assertSame(0, $this->countJobsForStore($this->secondStoreId), 'The second store must drain.');
 
+            $firstTrace = $this->readTrace($firstTraceFile);
+            $secondTrace = $this->readTrace($secondTraceFile);
             $this->assertArrayHasKey(
-                $this->secondStoreId,
-                $pool->startedAt,
-                'The second worker was never started. ' . $output
+                'exited',
+                $firstTrace,
+                'The first worker never recorded its exit time. ' . $output
             );
-            $this->assertFileExists($exitedFile, 'The first worker never recorded its exit time. ' . $output);
-            $exitedAt = (float) file_get_contents($exitedFile);
+            $this->assertArrayHasKey(
+                'started',
+                $secondTrace,
+                'The second worker never recorded its start time. ' . $output
+            );
             $this->assertLessThan(
-                $exitedAt,
-                $pool->startedAt[$this->secondStoreId],
+                $firstTrace['exited'],
+                $secondTrace['started'],
                 'The second worker must start before the first one exits: the pool ran the workers sequentially.'
             );
             $this->assertGreaterThanOrEqual(
                 $firstStoreReleasedAt,
-                $exitedAt,
+                $firstTrace['exited'],
                 'The first worker exited before it was released from its wait point.'
             );
         } finally {
             touch($releaseFile);
             @unlink($readyFile);
             @unlink($releaseFile);
-            @unlink($exitedFile);
+            @unlink($firstTraceFile);
+            @unlink($secondTraceFile);
         }
     }
 
@@ -408,9 +432,9 @@ class WorkerProcessPoolTest extends QueueTestCase
         return [$exitCodes, $output->fetch()];
     }
 
-    private function createLifecycleRecordingPool(): RecordingWorkerProcessPool
+    private function createControlledPool(): ControlledWorkerProcessPool
     {
-        return $this->objectManager->create(RecordingWorkerProcessPool::class, [
+        return $this->objectManager->create(ControlledWorkerProcessPool::class, [
             'workerProcessFactory' => $this->workerProcessFactory,
         ]);
     }
@@ -428,7 +452,7 @@ class WorkerProcessPoolTest extends QueueTestCase
      */
     private function waitForFileOrWorkerExit(
         string $readyFile,
-        RecordingWorkerProcessPool $pool,
+        ControlledWorkerProcessPool $pool,
         int $storeId
     ): bool {
         $deadline = microtime(true) + self::WAIT_POINT_TIMEOUT_SECONDS;
@@ -448,6 +472,54 @@ class WorkerProcessPoolTest extends QueueTestCase
         }
 
         return false; // timeout
+    }
+
+    /**
+     * Waits for a traced worker to append an event to its trace file.
+     *
+     * @return bool Whether the event was recorded before the deadline
+     */
+    private function waitForTraceEvent(string $traceFile, string $event): bool
+    {
+        $deadline = microtime(true) + self::WAIT_POINT_TIMEOUT_SECONDS;
+
+        while (microtime(true) < $deadline) {
+            if (array_key_exists($event, $this->readTrace($traceFile))) {
+                return true;
+            }
+
+            usleep(50000);
+        }
+
+        return false;
+    }
+
+    /**
+     * Reads lifecycle events written by the sandbox entry script.
+     *
+     * @return array<string, float> Timestamp keyed by event name
+     */
+    private function readTrace(string $traceFile): array
+    {
+        clearstatcache(true, $traceFile);
+
+        if (!file_exists($traceFile)) {
+            return [];
+        }
+
+        $events = [];
+
+        foreach (file($traceFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            // expected shape: <started|ended> <timestamp in floating point microseconds>
+            // e.g. started 1797365205.056158
+            $parts = explode(' ', $line, 2);
+
+            if (count($parts) === 2) {
+                $events[$parts[0]] = (float) $parts[1];
+            }
+        }
+
+        return $events;
     }
 
     // PREFIX INSPECTION

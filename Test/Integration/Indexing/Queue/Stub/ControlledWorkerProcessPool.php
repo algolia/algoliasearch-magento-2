@@ -6,14 +6,13 @@ use Algolia\AlgoliaSearch\Model\Queue\WorkerProcess;
 use Algolia\AlgoliaSearch\Model\Queue\WorkerProcessPool;
 
 /**
- * Records when each worker is spawned and exposes the spawned worker handles, so a test can
- * assert that workers were alive concurrently rather than run one after another.
+ * Exposes test hooks around worker spawning and keeps handles to spawned workers, so a test can
+ * coordinate worker holds and observe whether a worker is still running.
+ *
+ * Spawned workers are exposed in this test stub only to keep the production class stateless.
  */
-class RecordingWorkerProcessPool extends WorkerProcessPool
+class ControlledWorkerProcessPool extends WorkerProcessPool
 {
-    /** @var array<int, float> Spawn time keyed by store ID */
-    public array $startedAt = [];
-
     /** @var array<int, WorkerProcess> Spawned worker handles keyed by store ID */
     public array $workers = [];
 
@@ -32,7 +31,6 @@ class RecordingWorkerProcessPool extends WorkerProcessPool
         $worker = parent::startWorker($storeId, $runId);
 
         $this->workers[$storeId] = $worker;
-        $this->startedAt[$storeId] = microtime(true);
 
         if ($this->afterStart !== null) {
             ($this->afterStart)($storeId);

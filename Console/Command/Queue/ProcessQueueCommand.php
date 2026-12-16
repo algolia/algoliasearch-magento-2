@@ -190,7 +190,7 @@ class ProcessQueueCommand extends AbstractStoreCommand
 
         if (!$this->maxProcessesResolver->isProcessSpawningSupported()) {
             $this->output->writeln(
-                '<error>PHP proc_open is disabled, falling back to sequential processing.</error>'
+                '<error>Process spawning is not supported in this environment, falling back to sequential processing.</error>'
             );
 
             return $this->toExitCode($this->queueOrchestrator->runSequential($this->createConsoleReporter()));

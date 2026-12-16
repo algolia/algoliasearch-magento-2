@@ -13,15 +13,17 @@ class MaxProcessesResolverTest extends TestCase
         int $configuredMaxProcesses = 0,
         int $autoCap = 4,
         int $detectedCores = 8,
+        bool $isCli = true,
     ): MaxProcessesResolver {
         $queueHelper = $this->createStub(QueueHelper::class);
         $queueHelper->method('getMaxParallelProcesses')->willReturn($configuredMaxProcesses);
         $queueHelper->method('getAutoParallelProcessesCap')->willReturn($autoCap);
 
-        return new class($queueHelper, $detectedCores) extends MaxProcessesResolver {
+        return new class($queueHelper, $detectedCores, $isCli) extends MaxProcessesResolver {
             public function __construct(
                 QueueHelper $queueHelper,
                 private readonly int $stubbedCores,
+                private readonly bool $stubbedIsCli,
             ) {
                 parent::__construct($queueHelper);
             }
@@ -29,6 +31,11 @@ class MaxProcessesResolverTest extends TestCase
             protected function detectCpuCores(): int
             {
                 return $this->stubbedCores;
+            }
+
+            protected function isCliSapi(): bool
+            {
+                return $this->stubbedIsCli;
             }
         };
     }
@@ -242,5 +249,23 @@ class MaxProcessesResolverTest extends TestCase
         $resolver = new MaxProcessesResolver($queueHelper);
 
         $this->assertGreaterThan(0, $resolver->resolve());
+    }
+
+    public function testIsProcessSpawningSupportedReturnsFalseWhenNotCliSapi(): void
+    {
+        $resolver = $this->createObjectToTest(isCli: false);
+
+        $this->assertFalse($resolver->isProcessSpawningSupported());
+    }
+
+    public function testIsProcessSpawningSupportedReturnsTrueOnCliHost(): void
+    {
+        if (!function_exists('proc_open') || DIRECTORY_SEPARATOR === '\\') {
+            $this->markTestSkipped('Process spawning is not supported on this host.');
+        }
+
+        $resolver = $this->createObjectToTest(isCli: true);
+
+        $this->assertTrue($resolver->isProcessSpawningSupported());
     }
 }

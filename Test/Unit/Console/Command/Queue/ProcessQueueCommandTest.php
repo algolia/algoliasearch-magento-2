@@ -420,7 +420,10 @@ class ProcessQueueCommandTest extends TestCase
         );
 
         $this->assertSame(Cli::RETURN_SUCCESS, $code);
-        $this->assertStringContainsString('proc_open is disabled', $output->fetch());
+        $this->assertStringContainsString(
+            'Process spawning is not supported in this environment',
+            $output->fetch()
+        );
     }
 
     public function testExecuteDelegatesOrchestrationWithOverrideAndOutput(): void

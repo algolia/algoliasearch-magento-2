@@ -1,18 +1,21 @@
 # Notes for Maintainers
 
 ### Testing
-- CircleCI test configurations are found in the `.circleci/config.yml` file. For any new Magento versions to test against, you will need to build and push up a new image to be used in CircleCI using this [repository](https://github.com/algolia/magento2-circleci).
-- Quality tools can also be upgraded [here](https://github.com/algolia/magento2-tools).
+- CircleCI configuration lives in [`.circleci/config.yml`](.circleci/config.yml). The unit test matrix is defined in `workflows.magento-build-and-test-workflow`. To test a new PHP or Magento version, add it to the `php-version` and `magento-version` parameters and confirm that a matching `markoshust/magento-php:<php-version>-fpm` image is available.
+- Quality tools can be upgraded in the [magento2-tools](https://github.com/algolia/magento2-tools) repository.
+- CI is triggered on branches matching `^(feat|fix|chore)/MAGE.*`. A pull request from a fork will not start a build; push the change to a branch in this repository with a matching name when CI coverage is needed.
+- Integration tests are not currently part of CI. Run them locally against a Magento environment before approving a PR.
 
 ### Approval Process
-- All PRs need to have 1 approved reviewer by a maintainer and all testing needs to pass before merging.
-- While we have integration testing, we need to manually test all PRs to ensure quality. 
+- All PRs need at least one approval from a maintainer, and all required checks need to pass before merging.
+- Manually test all PRs to ensure quality, in addition to the automated checks.
 
-### Release Process 
-- Prepare release notes with all the changes and tagging community members for their contribution.
-- Make a **bump** PR to update all the version numbers and merge into `develop`.
-- After a bump has been created, you can then merge `develop` into `master`.
-- Create a release and tag with your release notes.
+### Release Process
+Releases follow a branch-based flow. Development for an upcoming release is integrated on a `release/<version>-dev` branch.
+- Prepare release notes covering all changes, and tag community members for their contributions.
+- Raise a **bump** PR that updates the version numbers and merge it into the active release branch.
+- If deploying as the HEAD release on Adobe Marketplace, once it has passed QA, merge the release branch into `main`. 
+- Create the release and tag it with the release notes.
 
 ### Marketplace
-You will need to package the release before uploading to the Magento Marketplace. Run `dev/release.sh` in the extension directory to create the zip file.
+Package the release before uploading it to the Magento Marketplace. Run `dev/release.sh` in the extension directory to create the zip file. This script is in active use; do not remove it as part of dev tooling cleanup.

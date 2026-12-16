@@ -4,16 +4,37 @@ namespace Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue;
 
 use Algolia\AlgoliaSearch\Api\Data\IndexOptionsInterface;
 use Algolia\AlgoliaSearch\Helper\ConfigHelper;
+use Algolia\AlgoliaSearch\Helper\Configuration\QueueHelper;
+use Algolia\AlgoliaSearch\Model\IndexMover;
+use Algolia\AlgoliaSearch\Model\IndicesConfigurator;
+use Algolia\AlgoliaSearch\Model\Queue;
+use Algolia\AlgoliaSearch\Test\Integration\Indexing\Queue\Stub\SandboxWorkerProcessFactory;
 use Algolia\AlgoliaSearch\Test\Integration\TestCase;
+use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Api\StoreRepositoryInterface;
+use RuntimeException;
 use Throwable;
 
 abstract class QueueTestCase extends TestCase
 {
-    protected const SECOND_STORE_CODE = 'fixture_second_store';
+    protected const string SECOND_STORE_CODE = 'fixture_second_store';
+
+    protected const string CHILD_CONFIG_SCOPE = 'default';
+
+    protected const int CHILD_CONFIG_SCOPE_ID = 0;
+
+    /**
+     * Config rows written for spawned children, kept static so a leaked row from a failed
+     * test is cleaned by the next test's setUp in the same process.
+     *
+     * @var array<string, array{path: string, scope: string, scope_id: int}>
+     */
+    protected static array $childConfigRows = [];
+
+    private static bool $childWarmedUp = false;
 
     protected AdapterInterface $connection;
 
@@ -30,12 +51,14 @@ abstract class QueueTestCase extends TestCase
 
         // run as a safety measure in case prior tests error out without tearDown
         $this->clearQueueTable();
+        $this->clearChildConfig();
     }
 
     protected function tearDown(): void
     {
         if (isset($this->connection)) {
             $this->clearQueueTable();
+            $this->clearChildConfig();
         }
 
         parent::tearDown();
@@ -44,6 +67,82 @@ abstract class QueueTestCase extends TestCase
     protected function clearQueueTable(): void
     {
         $this->connection->query('TRUNCATE TABLE algoliasearch_queue');
+    }
+
+    protected function clearArchive(): void
+    {
+        $this->connection->query('DELETE FROM algoliasearch_queue_archive');
+    }
+
+    /**
+     * Writes a config value where a spawned child will read it.
+     *
+     * The sandbox config cache is enabled and persistent, and the CONFIG__ env-var override only
+     * applies on a config cache miss. Writing to core_config_data and cleaning the config cache
+     * makes the value visible to the child deterministically, without baking it into the cache
+     * for later tests.
+     */
+    protected function setConfigForChild(
+        string $path,
+        string $value,
+        string $scope = self::CHILD_CONFIG_SCOPE,
+        int $scopeId = self::CHILD_CONFIG_SCOPE_ID
+    ): void {
+        $this->connection->insertOnDuplicate('core_config_data', [
+            'scope' => $scope,
+            'scope_id' => $scopeId,
+            'path' => $path,
+            'value' => $value,
+        ], ['value']);
+
+        self::$childConfigRows[$path . '|' . $scope . '|' . $scopeId] = [
+            'path' => $path,
+            'scope' => $scope,
+            'scope_id' => $scopeId,
+        ];
+
+        $this->objectManager->get(TypeListInterface::class)->cleanType('config');
+    }
+
+    /**
+     * Removes every config row written for a child process and refreshes the config cache.
+     */
+    protected function clearChildConfig(): void
+    {
+        if (!self::$childConfigRows) {
+            return;
+        }
+
+        foreach (self::$childConfigRows as $row) {
+            $this->connection->delete('core_config_data', [
+                'path = ?' => $row['path'],
+                'scope = ?' => $row['scope'],
+                'scope_id = ?' => $row['scope_id'],
+            ]);
+        }
+
+        self::$childConfigRows = [];
+
+        $this->objectManager->get(TypeListInterface::class)->cleanType('config');
+    }
+
+    /**
+     * Credentials, index prefix and queue activation for spawned children, at default scope so
+     * every fixture store inherits them.
+     */
+    protected function setupChildConfig(): void
+    {
+        $settings = [
+            ConfigHelper::APPLICATION_ID => getenv('ALGOLIA_APPLICATION_ID'),
+            ConfigHelper::SEARCH_ONLY_API_KEY => getenv('ALGOLIA_SEARCH_KEY'),
+            ConfigHelper::API_KEY => getenv('ALGOLIA_API_KEY'),
+            ConfigHelper::INDEX_PREFIX => $this->indexPrefix,
+            QueueHelper::IS_ACTIVE => '1',
+        ];
+
+        foreach ($settings as $path => $value) {
+            $this->setConfigForChild($path, (string) $value);
+        }
     }
 
     /**
@@ -61,7 +160,7 @@ abstract class QueueTestCase extends TestCase
         $storeId = array_key_exists('store_id', $overrides) ? $overrides['store_id'] : 1;
 
         $row = array_merge([
-            'created' => '2017-09-01 12:00:00',
+            'created' => date('Y-m-d H:i:s'),
             'pid' => null,
             'class' => \Algolia\AlgoliaSearch\Service\Category\IndexBuilder::class,
             'method' => 'buildIndexList',
@@ -75,6 +174,43 @@ abstract class QueueTestCase extends TestCase
         ], $overrides);
 
         $this->connection->insert('algoliasearch_queue', $row);
+    }
+
+    /**
+     * Seeds a job whose handler is cheap and always succeeds for an existing store.
+     */
+    protected function seedSuccessJob(int $storeId): void
+    {
+        $this->seedJob([
+            'store_id' => $storeId,
+            'class' => IndicesConfigurator::class,
+            'method' => 'saveConfigurationToAlgolia',
+            'data' => json_encode([]),
+            'data_size' => 1,
+        ]);
+    }
+
+    /**
+     * Seeds the "promotion" job for the temporary-index flow.
+     * (Once indexing finishes, the store's temporary index becomes the production index.)
+     */
+    protected function seedMoveIndexJob(
+        int $storeId,
+        IndexOptionsInterface $tmpIndexOptions,
+        IndexOptionsInterface $productionIndexOptions,
+        int $maxRetries = 3
+    ): void {
+        $this->seedJob([
+            'store_id' => $storeId,
+            'class' => IndexMover::class,
+            'method' => Queue::MOVE_INDEX_METHOD_NAME,
+            'data' => json_encode([
+                'tmpIndexName' => $tmpIndexOptions->getIndexName(),
+                'indexName' => $productionIndexOptions->getIndexName(),
+            ]),
+            'max_retries' => $maxRetries,
+            'is_full_reindex' => 0,
+        ]);
     }
 
     /**
@@ -92,14 +228,40 @@ abstract class QueueTestCase extends TestCase
     }
 
     /**
+     * Queue log rows written under a given run ID, in execution order.
+     *
+     * @return array<int, array{
+     *     store_id: ?string,
+     *     started: string,
+     *     duration: string,
+     *     processed_jobs: string
+     * }>
+     */
+    protected function fetchLogRowsForRun(string $runId): array
+    {
+        return $this->connection->fetchAll(
+            'SELECT store_id, started, duration, processed_jobs'
+            . ' FROM algoliasearch_queue_log WHERE run_id = ? ORDER BY id',
+            [$runId]
+        );
+    }
+
+    /**
      * Fetch the first job row found for a given store.
      *
-     * @return array{retries: string, error_log: string, pid: null|string}|null
+     * @return array{
+     *     store_id: string,
+     *     retries: string,
+     *     error_log: string,
+     *     pid: null|string,
+     *     locked_at: null|string
+     * }|null
      */
     protected function fetchJobRow(int $storeId): ?array
     {
         $row = $this->connection->fetchRow(
-            'SELECT retries, error_log, pid FROM algoliasearch_queue WHERE store_id = ?',
+            'SELECT store_id, retries, error_log, pid, locked_at'
+            . ' FROM algoliasearch_queue WHERE store_id = ?',
             [$storeId]
         );
 
@@ -162,10 +324,11 @@ abstract class QueueTestCase extends TestCase
      * Reset both index generations for a store and put one marker record in the temporary index,
      * so a successful promotion is observable in the production index.
      *
-     * @return array{0: IndexOptionsInterface, 1: IndexOptionsInterface, 2: string} tmp, production, marker ID
      * @throws \Algolia\AlgoliaSearch\Exceptions\AlgoliaException
      * @throws \Algolia\AlgoliaSearch\Exceptions\ExceededRetriesException
      * @throws \Magento\Framework\Exception\NoSuchEntityException
+     *
+     * @return array{0: IndexOptionsInterface, 1: IndexOptionsInterface, 2: string} tmp, production, marker ID
      */
     protected function seedTmpMarker(int $storeId, string $entity = 'products'): array
     {
@@ -213,5 +376,37 @@ abstract class QueueTestCase extends TestCase
             . ' (waited ' . $timeoutSeconds . 's for object ' . $objectId . ')'
             . ($lastError !== null ? ': ' . $lastError->getMessage() : '')
         );
+    }
+
+    /**
+     * Boots one child to completion before the spawned-worker cases, populating the sandbox
+     * generated code so concurrently spawned workers do not race on cold-start code generation.
+     *
+     * No jobs are actually intended to be processed by this execution.
+     */
+    protected function warmUpChildProcess(SandboxWorkerProcessFactory $workerProcessFactory, int $storeId): void
+    {
+        if (self::$childWarmedUp) {
+            return;
+        }
+
+        self::$childWarmedUp = true;
+
+        $worker = $workerProcessFactory->create($storeId);
+        $worker->start();
+
+        $output = [];
+        while ($worker->isRunning()) {
+            $output = [...$output, ...$worker->readLines()];
+            usleep(100000);
+        }
+        $output = [...$output, ...$worker->readLines()];
+
+        $exitCode = $worker->getEffectiveExitCode();
+        if ($exitCode !== 0) {
+            throw new RuntimeException(
+                'Warmup worker failed with exit code ' . $exitCode . ': ' . implode("\n", $output)
+            );
+        }
     }
 }

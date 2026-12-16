@@ -37,6 +37,11 @@ class WorkerProcessFactory
         ]);
     }
 
+    /**
+     * @return string[] The command to run and its arguments listed as separate entries
+     *
+     * @see \Symfony\Component\Process\Process::__construct
+     */
     protected function buildCommand(int $storeId, ?string $runId = null): array
     {
         $command = [$this->findPhpBinary(), 'bin/magento', 'algolia:queue:process', (string) $storeId];

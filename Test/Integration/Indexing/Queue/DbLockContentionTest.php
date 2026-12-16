@@ -93,6 +93,10 @@ class DbLockContentionTest extends QueueTestCase
 
     protected function tearDown(): void
     {
+        if (isset($this->workerProcessFactory)) {
+            $this->workerProcessFactory->stopWorkers(); // invoke before any shared state is cleared
+        }
+
         if (isset($this->connection)) {
             $this->clearArchive();
         }

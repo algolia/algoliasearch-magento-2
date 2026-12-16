@@ -466,13 +466,28 @@ define([
         getSortByWidget() {
             return {
                 container: '#algolia-sorts',
-                items    : algoliaConfig.sortingIndices.map((sortingIndice) => {
+                items    : this.getItems(),
+            };
+        },
+
+        getItems()  {
+            if (algoliaCommon.smartGroups.isEnabled()) {
+                return algoliaConfig.smartGroups.sortings.map((sortingIndice) => {
                     return {
                         label: sortingIndice.label,
-                        value: sortingIndice.name,
+                        strategy: sortingIndice.label === algoliaConfig.translations.relevance ?
+                            '' :
+                            sortingIndice.label,
                     };
-                }),
-            };
+                });
+            }
+
+            return algoliaConfig.sortingIndices.map((sortingIndice) => {
+                return {
+                    label: sortingIndice.label,
+                    value: sortingIndice.name,
+                };
+            })
         },
 
         ////////////////////////////
@@ -1244,6 +1259,11 @@ define([
         prepareSortingIndices() {
             algoliaConfig.sortingIndices.unshift({
                 name : this.getProductIndexName(),
+                label: algoliaConfig.translations.relevance,
+            });
+
+            algoliaConfig.smartGroups.sortings.unshift({
+                strategy : '',
                 label: algoliaConfig.translations.relevance,
             });
         },

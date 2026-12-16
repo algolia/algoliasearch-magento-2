@@ -22,6 +22,7 @@ use Algolia\AlgoliaSearch\Service\AlgoliaConnector;
 use Algolia\AlgoliaSearch\Service\Product\PriceKeyResolver;
 use Algolia\AlgoliaSearch\Service\Product\SortingTransformer;
 use Algolia\AlgoliaSearch\Service\Category\CategoryPathProvider;
+use Algolia\AlgoliaSearch\Service\CompositionsFetcher;
 use Magento\Catalog\Model\Category;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\App\Http\Context as HttpContext;
@@ -45,6 +46,7 @@ class ConfigurationTest extends TestCase
         ?PersonalizationHelper $personalizationHelper = null,
         ?QueueHelper $queueHelper = null,
         ?MerchandisingStudioHelper $merchandisingStudioHelper = null,
+        ?CompositionsFetcher $compositionsFetcher = null,
         ?CatalogSearchHelper $catalogSearchHelper = null,
         ?ProductHelper $productHelper = null,
         ?Currency $currency = null,
@@ -76,6 +78,7 @@ class ConfigurationTest extends TestCase
             $personalizationHelper ?? $this->createStub(PersonalizationHelper::class),
             $queueHelper ?? $this->createStub(QueueHelper::class),
             $merchandisingStudioHelper ?? $this->createStub(MerchandisingStudioHelper::class),
+            $compositionsFetcher ?? $this->createStub(CompositionsFetcher::class),
             $catalogSearchHelper ?? $this->createStub(CatalogSearchHelper::class),
             $productHelper ?? $this->createStub(ProductHelper::class),
             $currency ?? $this->createStub(Currency::class),

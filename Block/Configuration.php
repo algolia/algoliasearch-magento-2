@@ -159,6 +159,7 @@ class Configuration extends Algolia implements CollectionDataSourceInterface
             'smartGroups' => [
                 'enabled' => $this->isSmartGroupsEnabled(),
                 'compositionId' => $this->getCompositionId(),
+                'sortings' => $this->getCompositionSortings(),
             ],
             'landingPage' => [
                 'query' => $this->getLandingPageQuery(),
@@ -540,5 +541,29 @@ class Configuration extends Algolia implements CollectionDataSourceInterface
     protected function getCompositionId(): string
     {
         return $this->merchandisingStudioHelper->getCompositionId();
+    }
+
+    protected function getCompositionSortings(): array
+    {
+        if (!$this->isSmartGroupsEnabled()) {
+            return [];
+        }
+
+        $composition = $this->compositionsFetcher->fetchCompositionById($this->getCompositionId());
+
+        if (!isset($composition['sortingStrategy']) || count($composition['sortingStrategy']) === 0) {
+            return [];
+        }
+
+        $sortings = [];
+
+        foreach($composition['sortingStrategy'] as $key => $value) {
+            $sortings[] = [
+                'label' => $key,
+                'strategy' => $value
+            ];
+        }
+
+        return $sortings;
     }
 }

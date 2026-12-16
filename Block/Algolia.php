@@ -18,6 +18,7 @@ use Algolia\AlgoliaSearch\Registry\CurrentCategory;
 use Algolia\AlgoliaSearch\Registry\CurrentProduct;
 use Algolia\AlgoliaSearch\Service\AlgoliaConnector;
 use Algolia\AlgoliaSearch\Service\Category\CategoryPathProvider;
+use Algolia\AlgoliaSearch\Service\CompositionsFetcher;
 use Algolia\AlgoliaSearch\Service\Product\PriceKeyResolver;
 use Algolia\AlgoliaSearch\Service\Product\SortingTransformer;
 use Magento\Catalog\Api\Data\CategoryInterface;
@@ -49,6 +50,7 @@ class Algolia extends Template implements CollectionDataSourceInterface
         protected PersonalizationHelper     $personalizationHelper,
         protected QueueHelper               $queueHelper,
         protected MerchandisingStudioHelper $merchandisingStudioHelper,
+        protected CompositionsFetcher       $compositionsFetcher,
         protected CatalogSearchHelper       $catalogSearchHelper,
         protected ProductHelper             $productHelper,
         protected Currency                  $currency,

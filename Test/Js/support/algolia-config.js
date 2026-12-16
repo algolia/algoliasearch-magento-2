@@ -39,7 +39,7 @@ const baseConfig = () => ({
         },
     },
     landingPage: { query: '', configuration: '' },
-    smartGroups: { enabled: false, compositionId: '' },
+    smartGroups: { enabled: false, compositionId: '', sortings: [] },
     routing: {
         categoryRouteDelimiter: '~',
         sortingParameter: 'sortBy',

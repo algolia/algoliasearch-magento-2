@@ -97,7 +97,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
 
         getIndexBySorting: (sorting) => {
             let index = algoliaConfig.indexName + '_products';
-            $.each(algoliaConfig.smartGroups.sortings, function (i, configSorting) {
+            $.each(algoliaConfig.smartGroups?.sortings ?? [], function (i, configSorting) {
                 if (configSorting.label === sorting) {
                     index = configSorting.strategy;
                 }
@@ -108,7 +108,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
 
         getSortingByIndex: (index) => {
             let sorting = algoliaConfig.translations.relevance;
-            $.each(algoliaConfig.smartGroups.sortings, function (i, configSorting) {
+            $.each(algoliaConfig.smartGroups?.sortings ?? [], function (i, configSorting) {
                 if (configSorting.strategy === index) {
                     sorting = configSorting.label;
                 }
@@ -158,16 +158,16 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             // Reference refreshed at call time by instantsearch.js:getRoutingConfig() to support mixins
             smartGroups,
 
-            fetchSortingValueFromUiState: function(uiStateProductIndex) {
-                return algoliaConfig.smartGroups.enabled ?
-                    smartGroups.getIndexBySorting(algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex)):
-                    algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
+            fetchSortingValueFromUiState: function (uiStateProductIndex) {
+                var sorting = algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
+
+                return this.smartGroups.isEnabled() ? this.smartGroups.getIndexBySorting(sorting) : sorting;
             },
 
-            fetchSortingFromRoute: function(routeParameters) {
-                return algoliaConfig.smartGroups.enabled ?
-                    smartGroups.getSortingByIndex(algoliaParamsManager.getSortingFromRoute(routeParameters)):
-                    algoliaParamsManager.getSortingFromRoute(routeParameters);
+            fetchSortingFromRoute: function (routeParameters) {
+                var sorting = algoliaParamsManager.getSortingFromRoute(routeParameters);
+
+                return this.smartGroups.isEnabled() ? this.smartGroups.getSortingByIndex(sorting) : sorting;
             },
 
             // Key under which InstantSearch stores the product results in uiState
@@ -209,10 +209,9 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                     }
                 }
 
+                var sortingValue = this.fetchSortingValueFromUiState(uiStateProductIndex);
                 routeParameters[algoliaParamsManager.getSortingParam()] =
-                    this.fetchSortingValueFromUiState(uiStateProductIndex) !==  algoliaConfig.indexName + '_products'?
-                        this.fetchSortingValueFromUiState(uiStateProductIndex) :
-                        '';
+                    sortingValue !== algoliaConfig.indexName + '_products' ? sortingValue : '';
 
                 routeParameters[algoliaParamsManager.getPagingParam()] = uiStateProductIndex.page;
 

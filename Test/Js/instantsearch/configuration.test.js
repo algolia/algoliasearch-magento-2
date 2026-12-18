@@ -77,7 +77,7 @@ describe('instantsearch › configuration', () => {
             ]);
         });
 
-        test('prepareSortingIndices also puts the relevance strategy first for Smart Groups', () => {
+        test('prepareSortingIndices also puts the main index as the relevance strategy first for Smart Groups', () => {
             setConfig({
                 smartGroups: {
                     enabled: true,
@@ -89,7 +89,7 @@ describe('instantsearch › configuration', () => {
             component.prepareSortingIndices();
 
             expect(algoliaConfig.smartGroups.sortings).toEqual([
-                { strategy: '', label: 'Relevance' },
+                { label: 'Relevance', strategy: 'magento2_default_products' },
                 { label: 'Price', strategy: 'price_asc' },
             ]);
         });

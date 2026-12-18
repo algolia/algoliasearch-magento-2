@@ -475,9 +475,7 @@ define([
                 return algoliaConfig.smartGroups.sortings.map((sortingIndice) => {
                     return {
                         label: sortingIndice.label,
-                        strategy: sortingIndice.label === algoliaConfig.translations.relevance ?
-                            sortingIndice.label :
-                            sortingIndice.label,
+                        strategy: sortingIndice.label,
                     };
                 });
             }

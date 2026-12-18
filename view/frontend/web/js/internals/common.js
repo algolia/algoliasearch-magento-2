@@ -94,6 +94,28 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             algoliaConfig.smartGroups?.enabled === true && !!algoliaConfig.smartGroups?.compositionId,
 
         getCompositionId: () => algoliaConfig.smartGroups.compositionId,
+
+        getIndexBySorting: (sorting) => {
+            let index = algoliaConfig.indexName + '_products';
+            $.each(algoliaConfig.smartGroups?.sortings ?? [], function (i, configSorting) {
+                if (configSorting.label === sorting) {
+                    index = configSorting.strategy;
+                }
+            });
+
+            return index;
+        },
+
+        getSortingByIndex: (index) => {
+            let sorting = algoliaConfig.translations.relevance;
+            $.each(algoliaConfig.smartGroups?.sortings ?? [], function (i, configSorting) {
+                if (configSorting.strategy === index) {
+                    sorting = configSorting.label;
+                }
+            });
+
+            return sorting;
+        },
     };
 
     // The url is now rendered as follows : http://website.com?q=searchquery&facet1=value&facet2=value1~value2
@@ -136,6 +158,18 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             // Reference refreshed at call time by instantsearch.js:getRoutingConfig() to support mixins
             smartGroups,
 
+            fetchSortingValueFromUiState: function (uiStateProductIndex) {
+                var sorting = algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
+
+                return this.smartGroups.isEnabled() ? this.smartGroups.getIndexBySorting(sorting) : sorting;
+            },
+
+            fetchSortingFromRoute: function (routeParameters) {
+                var sorting = algoliaParamsManager.getSortingFromRoute(routeParameters);
+
+                return this.smartGroups.isEnabled() ? this.smartGroups.getSortingByIndex(sorting) : sorting;
+            },
+
             // Key under which InstantSearch stores the product results in uiState
             getUiStateIndexKey: function () {
                 return this.smartGroups.isEnabled()
@@ -175,7 +209,10 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                     }
                 }
 
-                routeParameters[algoliaParamsManager.getSortingParam()] = algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
+                var sortingValue = this.fetchSortingValueFromUiState(uiStateProductIndex);
+                routeParameters[algoliaParamsManager.getSortingParam()] =
+                    sortingValue !== algoliaConfig.indexName + '_products' ? sortingValue : '';
+
                 routeParameters[algoliaParamsManager.getPagingParam()] = uiStateProductIndex.page;
 
                 return routeParameters;
@@ -252,7 +289,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
 
                 }
 
-                uiStateProductIndex['sortBy'] = algoliaParamsManager.getSortingFromRoute(routeParameters);
+                uiStateProductIndex['sortBy'] = this.fetchSortingFromRoute(routeParameters);
                 uiStateProductIndex['page'] = routeParameters[algoliaParamsManager.getPagingParam()];
 
                 var uiState = {};

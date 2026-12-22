@@ -114,6 +114,48 @@ class AlgoliaCredentialsManagerTest extends TestCase
         )->displayErrorMessage(self::CALLER, 42);
     }
 
+    public function testCheckCredentialsWithSearchOnlyAPIKeyReturnsTrueWhenAllCredentialsAreSet(): void
+    {
+        $configHelper = $this->createStub(ConfigHelper::class);
+        $configHelper->method('getApplicationID')->willReturn('APP_ID');
+        $configHelper->method('getAPIKey')->willReturn('ADMIN_KEY');
+        $configHelper->method('getSearchOnlyAPIKey')->willReturn('SEARCH_KEY');
+
+        $messageManager = $this->createMock(ManagerInterface::class);
+        $messageManager->expects($this->never())->method('addErrorMessage');
+
+        $this->assertTrue(
+            $this->createObjectToTest(
+                configHelper: $configHelper,
+                messageManager: $messageManager,
+            )->checkCredentialsWithSearchOnlyAPIKey()
+        );
+    }
+
+    public function testCheckCredentialsWithSearchOnlyAPIKeyReturnsFalseWhenSearchOnlyKeyIsMissing(): void
+    {
+        $configHelper = $this->createStub(ConfigHelper::class);
+        $configHelper->method('getApplicationID')->willReturn('APP_ID');
+        $configHelper->method('getAPIKey')->willReturn('ADMIN_KEY');
+        $configHelper->method('getSearchOnlyAPIKey')->willReturn('');
+
+        $this->assertFalse(
+            $this->createObjectToTest(configHelper: $configHelper)->checkCredentialsWithSearchOnlyAPIKey()
+        );
+    }
+
+    public function testCheckCredentialsWithSearchOnlyAPIKeyReturnsFalseWhenApplicationIdIsMissing(): void
+    {
+        $configHelper = $this->createStub(ConfigHelper::class);
+        $configHelper->method('getApplicationID')->willReturn('');
+        $configHelper->method('getAPIKey')->willReturn('ADMIN_KEY');
+        $configHelper->method('getSearchOnlyAPIKey')->willReturn('SEARCH_KEY');
+
+        $this->assertFalse(
+            $this->createObjectToTest(configHelper: $configHelper)->checkCredentialsWithSearchOnlyAPIKey()
+        );
+    }
+
     protected function createUnknownStoreManager(): StoreManagerInterface
     {
         $storeManager = $this->createStub(StoreManagerInterface::class);

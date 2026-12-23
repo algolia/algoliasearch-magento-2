@@ -25,29 +25,6 @@
         <plugin name="algoliaPages" type="Algolia\AlgoliaSearch\Model\Indexer\PageObserver"/>
     </type>
 
-    <!-- Lazy load page plugin's dependency graph so it can be instantiated during setup:install
-         before the customer EAV entity type exists. -->
-    <type name="Algolia\AlgoliaSearch\Model\Indexer\PageObserver">
-        <arguments>
-            <argument name="algoliaCredentialsManager" xsi:type="object">Algolia\AlgoliaSearch\Service\AlgoliaCredentialsManager\Proxy</argument>
-        </arguments>
-    </type>
-
-    <type name="Algolia\AlgoliaSearch\Service\AlgoliaCredentialsManager">
-        <arguments>
-            <argument name="configHelper" xsi:type="object">Algolia\AlgoliaSearch\Helper\ConfigHelper\Proxy</argument>
-            <argument name="messageManager" xsi:type="object">Magento\Framework\Message\ManagerInterface\Proxy</argument>
-        </arguments>
-    </type>
-
-    <type name="Algolia\AlgoliaSearch\Helper\ConfigHelper">
-        <arguments>
-            <argument name="groupCollection" xsi:type="object">Magento\Customer\Model\ResourceModel\Group\Collection\Proxy</argument>
-            <argument name="groupExcludedWebsiteRepository" xsi:type="object">Magento\Customer\Api\GroupExcludedWebsiteRepositoryInterface\Proxy</argument>
-            <argument name="weeeHelper" xsi:type="object">Magento\Weee\Helper\Data\Proxy</argument>
-        </arguments>
-    </type>
-
     <type name="Magento\Search\Helper\Data">
         <plugin name="algoliaSearchHelperData" type="Algolia\AlgoliaSearch\Plugin\SearchHelperDataPlugin"/>
     </type>
@@ -236,6 +213,8 @@
         </arguments>
     </type>
 
+    <!-- Lazy load heavy constructors -->
+    
     <!-- Replicas -->
     <type name="Algolia\AlgoliaSearch\Console\Command\Replica\ReplicaSyncCommand">
         <arguments>
@@ -342,6 +321,29 @@
         </arguments>
     </type>
 
+    <!-- Plugins and helpers -->
+    <type name="Algolia\AlgoliaSearch\Model\Indexer\PageObserver">
+        <arguments>
+            <argument name="algoliaCredentialsManager" xsi:type="object">Algolia\AlgoliaSearch\Service\AlgoliaCredentialsManager\Proxy</argument>
+        </arguments>
+    </type>
+
+    <type name="Algolia\AlgoliaSearch\Service\AlgoliaCredentialsManager">
+        <arguments>
+            <argument name="configHelper" xsi:type="object">Algolia\AlgoliaSearch\Helper\ConfigHelper\Proxy</argument>
+            <argument name="messageManager" xsi:type="object">Magento\Framework\Message\ManagerInterface\Proxy</argument>
+        </arguments>
+    </type>
+
+    <!-- WEEE helper lazy load is required to avoid "Invalid entity_type specified: customer" error during setup:install 
+         (Can occur if Magento_Cms installs before Magento_Customer) -->
+    <type name="Algolia\AlgoliaSearch\Helper\ConfigHelper">
+        <arguments>
+            <argument name="groupCollection" xsi:type="object">Magento\Customer\Model\ResourceModel\Group\Collection\Proxy</argument>
+            <argument name="groupExcludedWebsiteRepository" xsi:type="object">Magento\Customer\Api\GroupExcludedWebsiteRepositoryInterface\Proxy</argument>
+            <argument name="weeeHelper" xsi:type="object">Magento\Weee\Helper\Data\Proxy</argument>
+        </arguments>
+    </type>
 
     <virtualType name="Algolia\AlgoliaSearch\Logger\Processor\PsrLogMessageProcessorWithoutUsedContext"
                  type="Monolog\Processor\PsrLogMessageProcessor">

@@ -19,6 +19,7 @@ use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Locale\Currency;
 use Magento\Framework\Module\ResourceInterface;
+use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Magento\Weee\Helper\Data as WeeeHelper;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -107,6 +108,23 @@ class ConfigHelperTest extends TestCase
         );
 
         $this->assertSame($expectedResult, $configHelper->isEnabledFrontEnd($storeId));
+    }
+
+    public function testCredentialsAreConfiguredReadsTheCredentialPaths(): void
+    {
+        $configInterface = $this->createStub(ScopeConfigInterface::class);
+        $configInterface->method('getValue')->willReturnMap([
+            [ConfigHelper::APPLICATION_ID, ScopeInterface::SCOPE_STORE, null, 'APP_ID'],
+            [ConfigHelper::API_KEY, ScopeInterface::SCOPE_STORE, null, 'ADMIN_KEY'],
+            [ConfigHelper::SEARCH_ONLY_API_KEY, ScopeInterface::SCOPE_STORE, null, 'SEARCH_KEY'],
+        ]);
+
+        $configHelper = $this->createObjectToTest(configInterface: $configInterface);
+
+        $this->assertTrue($configHelper->credentialsAreConfigured());
+        $this->assertSame('APP_ID', $configHelper->getApplicationID());
+        $this->assertSame('ADMIN_KEY', $configHelper->getAPIKey());
+        $this->assertSame('SEARCH_KEY', $configHelper->getSearchOnlyAPIKey());
     }
 
     public static function isEnabledFrontEndProvider(): array

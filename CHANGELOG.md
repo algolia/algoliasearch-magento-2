@@ -48,6 +48,7 @@
 - Refactor item count display in categories autocomplete template (thanks @joe-vortex)
 
 ### Bug fixes
+- Fixed `setup:install` failing with `Invalid entity_type specified: customer` when `Magento_Cms` installs before `Magento_Customer`, by lazy-loading the page observer's DI dependencies and resolving the `algolia_pages` indexer only when a page reindex is needed.
 - Scoped queue failure tracking to the store of the failing job. Previously a failure in one store made `Queue::run()` skip `moveIndexWithSetSettings` for every subsequent store of the same pass, leaving their index settings silently stale.
 - Fixed a potential fatal error when claiming legacy queue rows whose `store_id` is `NULL` while resolving the batch size.
 

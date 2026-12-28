@@ -159,13 +159,13 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
             smartGroups,
 
             fetchSortingValueFromUiState: function (uiStateProductIndex) {
-                var sorting = algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
+                const sorting = algoliaParamsManager.getSortingValueFromUiState(uiStateProductIndex);
 
                 return this.smartGroups.isEnabled() ? this.smartGroups.getIndexBySorting(sorting) : sorting;
             },
 
             fetchSortingFromRoute: function (routeParameters) {
-                var sorting = algoliaParamsManager.getSortingFromRoute(routeParameters);
+                const sorting = algoliaParamsManager.getSortingFromRoute(routeParameters);
 
                 return this.smartGroups.isEnabled() ? this.smartGroups.getSortingByIndex(sorting) : sorting;
             },
@@ -209,7 +209,7 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                     }
                 }
 
-                var sortingValue = this.fetchSortingValueFromUiState(uiStateProductIndex);
+                let sortingValue = this.fetchSortingValueFromUiState(uiStateProductIndex);
                 routeParameters[algoliaParamsManager.getSortingParam()] =
                     sortingValue !== algoliaConfig.indexName + '_products' ? sortingValue : '';
 

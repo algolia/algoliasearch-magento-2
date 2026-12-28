@@ -210,8 +210,10 @@ define(['jquery', 'algoliaInstantSearchLib', 'algoliaBase64', 'Algolia_AlgoliaSe
                 }
 
                 let sortingValue = this.fetchSortingValueFromUiState(uiStateProductIndex);
-                routeParameters[algoliaParamsManager.getSortingParam()] =
-                    sortingValue !== algoliaConfig.indexName + '_products' ? sortingValue : '';
+
+                if (sortingValue !== algoliaConfig.indexName + '_products') {
+                    routeParameters[algoliaParamsManager.getSortingParam()] = sortingValue;
+                }
 
                 routeParameters[algoliaParamsManager.getPagingParam()] = uiStateProductIndex.page;
 

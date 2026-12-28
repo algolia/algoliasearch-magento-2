@@ -172,9 +172,9 @@ describe('internals/common › state mapping', () => {
             expect(route.sortBy).toBe('comp1_price_asc');
         });
 
-        test('stateToRoute leaves the sorting empty for relevance', () => {
-            expect(stateToRoute({ comp1___idx: { sortBy: 'Relevance' } }).sortBy).toBe('');
-            expect(stateToRoute({ comp1___idx: {} }).sortBy).toBe('');
+        test('stateToRoute omits the sorting param for relevance', () => {
+            expect(stateToRoute({ comp1___idx: { sortBy: 'Relevance' } })).not.toHaveProperty('sortBy');
+            expect(stateToRoute({ comp1___idx: {} })).not.toHaveProperty('sortBy');
         });
 
         test('routeToState turns the strategy back into the sorting label', () => {
@@ -208,13 +208,12 @@ describe('internals/common › state mapping', () => {
     });
 
     describe('routing.stateMapping sorting without Smart Groups', () => {
-        // CHARACTERIZATION: encodes current behavior, needs confirmation
-        test('stateToRoute now blanks the main index sort instead of writing it in the url', () => {
+        test('stateToRoute omits the sorting param when the main index (relevance) is selected', () => {
             const route = common.routing.stateMapping.stateToRoute({
                 magento2_default_products: { sortBy: 'magento2_default_products' },
             });
 
-            expect(route.sortBy).toBe('');
+            expect(route).not.toHaveProperty('sortBy');
         });
     });
 

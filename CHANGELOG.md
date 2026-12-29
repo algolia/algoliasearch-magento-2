@@ -39,7 +39,6 @@
 - Introduced `CatalogRulesManager` and `CustomerGroupsManager` for rule and group handling, and store-aware collection caching.
 - Opt-in via configuration (`Stores > Configuration > Algolia Search > Indexing Settings > Pricing Version`).
 
-
 ### Updates
 - Added an indexed `store_id` column to the `algoliasearch_queue` table, backfilled by a data patch for existing jobs (rows whose store cannot be determined remain `NULL`).
 - Deprecated `Queue::addToQueue()`. Third-party callers should migrate to `Queue::addJob()` with a `JobDefinition`.

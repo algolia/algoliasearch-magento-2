@@ -475,9 +475,7 @@ define([
                 return algoliaConfig.smartGroups.sortings.map((sortingIndice) => {
                     return {
                         label: sortingIndice.label,
-                        strategy: sortingIndice.label === algoliaConfig.translations.relevance ?
-                            '' :
-                            sortingIndice.label,
+                        strategy: sortingIndice.label,
                     };
                 });
             }
@@ -1263,8 +1261,8 @@ define([
             });
 
             algoliaConfig.smartGroups.sortings.unshift({
-                strategy : '',
                 label: algoliaConfig.translations.relevance,
+                strategy : this.getProductIndexName(),
             });
         },
 

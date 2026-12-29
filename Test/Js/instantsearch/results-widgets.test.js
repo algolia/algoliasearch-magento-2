@@ -86,14 +86,14 @@ describe('instantsearch › results widgets', () => {
                     enabled: true,
                     compositionId: 'comp1___idx',
                     sortings: [
-                        { label: 'Relevance', strategy: '' },
+                        { label: 'Relevance', strategy: 'magento2_default_products' },
                         { label: 'Price asc', strategy: 'price_asc' },
                     ],
                 },
             });
 
             expect(component.getSortByWidget().items).toEqual([
-                { label: 'Relevance', strategy: '' },
+                { label: 'Relevance', strategy: 'Relevance' },
                 { label: 'Price asc', strategy: 'Price asc' },
             ]);
         });

@@ -148,10 +148,88 @@ describe('internals/common › state mapping', () => {
         });
     });
 
+    describe('routing.stateMapping sorting with Smart Groups', () => {
+        const SORTINGS = [
+            { label: 'Relevance', strategy: 'magento2_default_products' },
+            { label: 'Price asc', strategy: 'comp1_price_asc' },
+        ];
+        const { stateToRoute, routeToState } = {
+            stateToRoute: (uiState) => common.routing.stateMapping.stateToRoute(uiState),
+            routeToState: (route) => common.routing.stateMapping.routeToState(route),
+        };
+
+        beforeEach(async () => {
+            setConfig({
+                facets: FACETS,
+                smartGroups: { enabled: true, compositionId: 'comp1___idx', sortings: SORTINGS },
+            });
+            common = await createCommon();
+        });
+
+        test('stateToRoute writes the strategy of the selected sorting label', () => {
+            const route = stateToRoute({ comp1___idx: { sortBy: 'Price asc' } });
+
+            expect(route.sortBy).toBe('comp1_price_asc');
+        });
+
+        test('stateToRoute omits the sorting param for relevance', () => {
+            expect(stateToRoute({ comp1___idx: { sortBy: 'Relevance' } })).not.toHaveProperty('sortBy');
+            expect(stateToRoute({ comp1___idx: {} })).not.toHaveProperty('sortBy');
+        });
+
+        test('routeToState turns the strategy back into the sorting label', () => {
+            expect(routeToState({ sortBy: 'comp1_price_asc' }).comp1___idx.sortBy).toBe('Price asc');
+        });
+
+        test('routeToState falls back to relevance for an empty or unknown strategy', () => {
+            expect(routeToState({}).comp1___idx.sortBy).toBe('Relevance');
+            expect(routeToState({ sortBy: 'unknown' }).comp1___idx.sortBy).toBe('Relevance');
+        });
+    });
+
+    describe('routing.stateMapping sorting with Smart Groups misconfigured', () => {
+        test('uses the plain sorting when there is no composition id', async () => {
+            setConfig({ facets: FACETS, smartGroups: { enabled: true, compositionId: '', sortings: [] } });
+            common = await createCommon();
+
+            const route = common.routing.stateMapping.stateToRoute({
+                magento2_default_products: { sortBy: 'magento2_default_products_price_asc' },
+            });
+
+            expect(route.sortBy).toBe('magento2_default_products_price_asc');
+        });
+
+        test('does not throw when sortings is missing', async () => {
+            setConfig({ facets: FACETS, smartGroups: { enabled: true, compositionId: 'comp1___idx' } });
+            common = await createCommon();
+
+            expect(common.routing.stateMapping.routeToState({ sortBy: 'x' }).comp1___idx.sortBy).toBe('Relevance');
+        });
+    });
+
+    describe('routing.stateMapping sorting without Smart Groups', () => {
+        test('stateToRoute omits the sorting param when the main index (relevance) is selected', () => {
+            const route = common.routing.stateMapping.stateToRoute({
+                magento2_default_products: { sortBy: 'magento2_default_products' },
+            });
+
+            expect(route).not.toHaveProperty('sortBy');
+        });
+    });
+
     describe('routing.stateMapping round trip', () => {
         test.each([
             ['Smart Groups disabled', {}],
-            ['Smart Groups enabled', { smartGroups: { enabled: true, compositionId: 'comp1___idx' } }],
+            [
+                'Smart Groups enabled',
+                {
+                    smartGroups: {
+                        enabled: true,
+                        compositionId: 'comp1___idx',
+                        sortings: [{ label: 'Price asc', strategy: 'some_index' }],
+                    },
+                },
+            ],
         ])('route -> state -> route is stable with %s', async (_label, overrides) => {
             setConfig({ facets: FACETS, ...overrides });
             const route = {
